@@ -100,8 +100,12 @@ ci run pipeline.yml -w release
 #### Step 4: Add secrets (if needed)
 
 ```bash
-ci secrets add KEYSTORE_PASSWORD pipeline.yml
-ci secrets add KEYSTORE_BASE64 pipeline.yml --file release.keystore
+# Android release signing: gradle-build 1.1 reads these when its inputs are left out
+base64 < release.keystore > release.keystore.b64
+ci secrets add ANDROID_SIGNING_KEYSTORE_BASE64 pipeline.yml --file release.keystore.b64 -w release
+ci secrets add ANDROID_SIGNING_KEYSTORE_PASSWORD pipeline.yml -w release
+ci secrets add ANDROID_SIGNING_KEY_ALIAS pipeline.yml -w release
+ci secrets add ANDROID_SIGNING_KEY_PASSWORD pipeline.yml -w release
 ```
 
 ## 3. Step Dependency Ordering
@@ -118,7 +122,7 @@ Steps produce outputs (environment variables, files) that downstream steps consu
 | `cache-pull` | `git-clone` (if used) | Needs `CIBUILD_SOURCE_DIR` to resolve cache paths (set automatically when running locally). Skip manual placement when `meta.cibuild.io.cachedBuild: true` — cibuild injects this step automatically. |
 | `cache-push` | all build/test steps | Must run at end of workflow so caches include build outputs. Skip manual placement when `meta.cibuild.io.cachedBuild: true` — cibuild injects this step automatically. |
 | `app-store-deploy` | `xcode-archive` | Uploads `CIBUILD_IPA_PATH` to App Store Connect via fastlane deliver |
-| `google-play-deploy` | `gradle-build` or `android-build` | Uploads `CIBUILD_APK_PATH` or `CIBUILD_AAB_PATH` to Google Play via fastlane supply |
+| `google-play-deploy` | `gradle-build` or `android-build` | Uploads `CIBUILD_AAB_PATH` or `CIBUILD_APK_PATH` (and `CIBUILD_MAPPING_PATH`) to Google Play through the Google Play Developer API |
 | `slack` | all other steps (use `is_always_run: true`) | Notification sent after all work is done |
 | `script` | depends on what the script does | No automatic dependencies |
 | `file` | before the step that reads the written file | Writes secret files to disk at runtime |
@@ -154,13 +158,14 @@ Steps produce outputs (environment variables, files) that downstream steps consu
 | `set-java-version` | — (no step deps) | Sets `JAVA_HOME`; must run before any Gradle step |
 | `install-missing-android-tools` | — (needs source code) | Validates `ANDROID_HOME` and `gradlew`; run before Gradle steps |
 | `change-android-versioncode-and-versionname` | — (needs source code) | Modifies `build.gradle` in repo; run before `gradle-build` |
+| `android-build-number` | — (needs source code) | Publishes `CIBUILD_ANDROID_VERSION_CODE` (Google Play's highest plus one, or a given number); run before `gradle-build`, which hands it to Gradle through an init script. Edits no file |
 | `android-lint` | `set-java-version` | Runs Gradle lint task |
 | `detekt` | `set-java-version` | Runs Gradle detekt task |
 | `android-unit-test` | `set-java-version` | Runs Gradle test task |
-| `gradle-build` | `set-java-version`, `change-android-versioncode-and-versionname` (if versioning), `install-missing-android-tools` (if needed) | Produces `CIBUILD_APK_PATH` or `CIBUILD_AAB_PATH` |
+| `gradle-build` | `set-java-version`, `change-android-versioncode-and-versionname` or `android-build-number` (if versioning), `install-missing-android-tools` (if needed) | Produces `CIBUILD_APK_PATH` or `CIBUILD_AAB_PATH` |
 | `android-build` | `set-java-version` | Same executor as `gradle-build` |
 | `android-build-for-ui-testing` | `set-java-version` | Produces app + test APKs for instrumented tests |
-| `sign-apk` | `gradle-build` or `android-build` | Consumes `CIBUILD_APK_PATH`; produces `CIBUILD_SIGNED_APK_PATH` |
+| `sign-apk` | `gradle-build` or `android-build` | Consumes `CIBUILD_APK_PATH` and `CIBUILD_AAB_PATH`; leaves the signed file only and points them (and `CIBUILD_SIGNED_APK_PATH` / `CIBUILD_SIGNED_AAB_PATH`) at it |
 | `apk-info` | `gradle-build` or `android-build` | Reads APK metadata from build output |
 | `google-play-deploy` | `gradle-build`, `sign-apk` (for release builds) | Uploads signed APK/AAB to Google Play |
 
@@ -189,7 +194,7 @@ When composing a workflow, follow this general ordering:
 4. Environment setup (`set-java-version`, `flutter-installer`)
 5. Dependency installation (`cocoapods-install`, `carthage`, `install-missing-android-tools`)
 6. Linting (`swiftlint`, `android-lint`, `detekt`)
-7. Version management (`ios-build-number`, `set-xcode-build-number`, `set-ios-version`, `change-android-versioncode-and-versionname`)
+7. Version management (`ios-build-number`, `set-xcode-build-number`, `set-ios-version`, `android-build-number`, `change-android-versioncode-and-versionname`)
 8. Code signing setup (`certificate-installer`, `file` for keystores)
 9. Testing (`xcode-test`, `android-unit-test`, `flutter-test`)
 10. Build / Archive (`xcode-archive`, `gradle-build`, `flutter-build`)
@@ -542,7 +547,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 > Locates the source checkout already on disk and records its commit as environment variables. Does not perform a clone — on a runner the dispatched commit is checked out before any step runs; locally it is your working copy.
 
-**Agent Notes:** Does NOT clone and is OPTIONAL. Every variable it exports is already set by cibuild at startup from the same checkout (CIBUILD_SOURCE_DIR, CIBUILD_GIT_COMMIT and the GIT_CLONE_COMMIT_* family), and every step that uses CIBUILD_SOURCE_DIR falls back to the current directory. Include it only if you want the commit hash, author and subject echoed near the top of the build log. All inputs are ignored — do not set them. On a runner the checkout is always shallow (depth 1) with no submodules, LFS or tags; that is a runner property, not something this step can change.
+**Agent Notes:** Does NOT clone and there is no longer any reason to include it. Every variable it exports is already set by cibuild at startup from the same checkout (CIBUILD_SOURCE_DIR, CIBUILD_GIT_COMMIT and the GIT_CLONE_COMMIT_* family), every step that uses CIBUILD_SOURCE_DIR falls back to the current directory, and the commit hash, author and subject are printed in the run banner of every build whether or not this step is present. All inputs are ignored — setting any of them raises a validation warning naming it. Omit the step. On a runner the checkout is always shallow (depth 1) and recurses submodules; it carries no LFS objects, no tags and no history beyond the dispatched commit. That is a runner property, not something this step can change.
 
 **Requires:** commands: `git`
 
@@ -550,6 +555,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | repository | no | `$GIT_REPOSITORY_URL` | Ignored — no clone is performed; the checkout already exists |
+| clone_url | no | - | Ignored — Bitrise's name for `repository`, accepted so a migrated step still parses |
 | branch | no | `$GIT_BRANCH or main` | Ignored — on a runner the dispatched ref is checked out, not this value |
 | clone_depth | no | `0` | Ignored — no clone is performed; a runner checkout is always depth 1 |
 | clone_into_dir | no | `.` | Ignored — the checkout location is not chosen by this step |
@@ -1269,12 +1275,12 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### android-build@1.0.0
+### android-build@1.1.0
 **Platform:** Android
 
-> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set.
+> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged.
 
-**Agent Notes:** Alternative to gradle-build that accepts higher-level inputs (variant, module, build_type) instead of direct gradle_task. Same executor as gradle-build under the hood.
+**Agent Notes:** Alternative to gradle-build that accepts higher-level inputs (variant, module, build_type) instead of direct gradle_task. Same executor as gradle-build under the hood. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
 **Requires:** steps: `git-clone`, `set-java-version`
 
@@ -1284,15 +1290,19 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 | project_location | no | `.` | Root directory of the Android project |
 | variant | no | `release` | Build variant (e.g. release, debug) |
 | module | no | `app` | Gradle module to build |
-| build_type | no | `apk` | Output type: apk or aab |
+| build_type | no | `apk` | Output type: apk or aab (aab runs :<module>:bundle<Variant>) |
 | gradle_task | no | - | Custom Gradle task (overrides variant/build_type) |
 | gradle_options | no | - | Additional Gradle command-line options |
+| keystore_base64 | no | - | The keystore to sign with (.jks or .keystore), base64. Read from ANDROID_SIGNING_KEYSTORE_BASE64 when left out. With no keystore the build is not signed by this step, as in 1.0.0. The keystore reaches Gradle as the android.injected.signing.* properties, so the project needs no signing block; it is written to a temporary file outside the checkout and the artifacts and removed when Gradle is done |
+| keystore_password | no | - | The keystore's password. Read from ANDROID_SIGNING_KEYSTORE_PASSWORD when left out; needed with a keystore. Handed to Gradle through the environment, never on a command line |
+| key_alias | no | - | The alias of the key to sign with. Read from ANDROID_SIGNING_KEY_ALIAS when left out; needed with a keystore |
+| key_password | no | - | The key's password. Read from ANDROID_SIGNING_KEY_PASSWORD when left out; the keystore's password when that is unset too |
 
-**Outputs:** `CIBUILD_APK_PATH`, `CIBUILD_AAB_PATH`
+**Outputs:** `CIBUILD_APK_PATH`, `CIBUILD_AAB_PATH`, `CIBUILD_MAPPING_PATH`
 
 **Example:**
 ```yaml
-- android-build@1.0.0:
+- android-build@1.1.0:
     inputs:
       project_location: "."
       variant: "release"
@@ -1326,6 +1336,39 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
     inputs:
       module: app
       variant: Debug
+```
+
+---
+### android-build-number@1.0.0
+**Platform:** Android
+
+> Sets the version code the Android build gets, from one of two sources: the next code after the highest one already uploaded to Google Play for the package, or a number it is given. Off by default. No project file is edited and the version name is never changed: the code is handed to gradle-build, which passes it to the Android Gradle plugin through an init script outside the checkout.
+
+**Agent Notes:** Place before gradle-build. Nothing happens unless source is set: source off (default) leaves the project's own version code. source google-play signs in to the Google Play Developer API with the service account key google-play-deploy uses (GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, or service_account_json_var / service_account_json_key_path), opens an edit for package_name, reads every bundle, APK and track release in it, deletes the edit again (nothing is changed on Google Play) and uses the next code after the highest (1 when none). Any failed lookup stops the step with a plain reason, Google's own words added when it gave some; it never guesses. It is not asked in local mode. source given uses version_code as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). A version code is a whole number from 1 to 2100000000. gradle-build sets it on every output of every application variant.
+
+**Requires:** steps: `git-clone`
+
+**Inputs:**
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| source | no | `off` | off (the project's own version code stands) | google-play (the next code after the highest uploaded to Google Play for package_name; 1 when none) | given (version_code as it is) |
+| version_code | no | `$CIBUILD_BUILD_NUMBER` | given: the version code to use (a whole number from 1 to 2100000000, or one $VARIABLE) |
+| package_name | no | - | google-play: the app's package name (e.g. com.example.app), or one $VARIABLE |
+| service_account_json_var | no | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | google-play: the variable holding the Google Play service account key JSON |
+| service_account_json_key_path | no | - | google-play: path to the service account key file; wins over service_account_json_var |
+
+**Outputs:** `CIBUILD_ANDROID_VERSION_CODE`
+
+**Example:**
+```yaml
+- android-build-number@1.0.0:
+    inputs:
+      source: google-play
+      package_name: com.example.app
+- android-build-number@1.0.0:
+    inputs:
+      source: given
+      version_code: "$CIBUILD_BUILD_NUMBER"
 ```
 
 ---
@@ -1463,50 +1506,51 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### google-play-deploy@1.0.0
+### google-play-deploy@1.1.0
 **Platform:** Android
 
-> Uploads APK/AAB to Google Play via fastlane supply. Requires a Google Play service account JSON key as a secret. Auto-detects AAB vs APK format. Skipped in local mode.
+> Uploads a signed app bundle (AAB) or APK to a Google Play track through the Google Play Developer API, in one edit: upload, the mapping file when the build kept one, the track's release, commit. Needs only bash, curl and node. Requires a Google Play service account key as a secret. Skipped in local mode.
 
-**Agent Notes:** Uploads APK/AAB to Google Play via fastlane supply. Requires service account JSON as secret. Auto-detects AAB vs APK. Use after gradle-build. Skipped in local mode.
+**Agent Notes:** Place after gradle-build (build_type aab for a bundle). Signs in with the service account key in GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (or service_account_json_var / service_account_json_key_path), opens an edit for package_name, uploads the bundle or APK (CIBUILD_AAB_PATH / CIBUILD_APK_PATH, or app_path), uploads CIBUILD_MAPPING_PATH for the version code when present, sets the release on track (default alpha; use internal for internal testing) and commits. Any refusal fails the step with Google's own words and deletes the edit, so nothing is half-published. After a successful upload it prints one line: "▸ INVARN_GOOGLE_PLAY_UPLOAD:" followed by a JSON object with status "uploaded" and, when known, package, version, version_code (the code Google answered) and track. dry_run validates the edit and deletes it instead of committing. The key and the access token never reach the log. Skipped in local mode.
 
-**Requires:** commands: `fastlane` | steps: `gradle-build`
+**Requires:** commands: `curl`, `node` | steps: `gradle-build`
 
 **Inputs:**
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| artifact_type | no | `apk` | Artifact format to upload: 'apk' or 'aab' (Android App Bundle). Affects which gradle task is used (assemble vs bundle). |
+| artifact_type | no | `apk` | Which build output to upload first: 'aab' (the app bundle) or 'apk'. A file found by app_path is uploaded as a bundle when it ends in .aab, else as an APK. |
 | service_account_json_var | no | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Env var name containing the service account JSON |
-| service_account_json_key_path | no | - | Path to the service account JSON key file |
-| package_name | yes | - | Android application package name (e.g. com.example.app) |
-| app_path | no | - | Path to the APK or AAB file to upload |
-| track | no | `alpha` | Google Play release track (e.g. alpha, beta, production) |
-| user_fraction | no | - | Fraction of users for staged rollout (e.g. 0.1) |
-| status | no | - | Release status (e.g. completed, draft, halted) |
-| update_priority | no | `0` | In-app update priority (0-5) |
-| whatsnews_dir | no | - | Path to directory with release notes (changelogs) |
-| mapping_file | no | `$CIBUILD_MAPPING_PATH` | Path to the ProGuard/R8 mapping file |
-| retry_without_sending_to_review | no | `false` | Retry upload without sending to review on failure |
-| ack_bundle_installation_warning | no | `false` | Acknowledge AAB installation size warning |
-| dry_run | no | `false` | Validate upload without actually publishing |
-| verbose_log | no | `false` | Enable verbose fastlane logging |
+| service_account_json_key_path | no | - | Path to the service account JSON key file; wins over service_account_json_var |
+| package_name | yes | - | Android application package name (e.g. com.example.app), or one $VARIABLE |
+| app_path | no | - | Path to the APK or AAB file to upload (one per line; the first that exists). Default: the file the build exported |
+| track | no | `alpha` | Google Play track (internal, alpha, beta, production, or a closed testing track's name) |
+| user_fraction | no | - | Fraction of users for a staged rollout (e.g. 0.1); the release status becomes inProgress unless status is given |
+| status | no | - | Release status: completed (default), draft, halted or inProgress |
+| update_priority | no | `0` | In-app update priority of the release (0-5; 0 leaves it unset) |
+| whatsnews_dir | no | - | Directory of release notes: one file per language named whatsnew-<language> (e.g. whatsnew-en-US) |
+| mapping_file | no | `$CIBUILD_MAPPING_PATH` | Path to the R8/ProGuard mapping file, uploaded for the version code when the file exists |
+| retry_without_sending_to_review | no | `false` | When Google Play refuses the commit (HTTP 400), commit again without sending the changes for review (changesNotSentForReview) |
+| ack_bundle_installation_warning | no | `false` | Acknowledge Google Play's warning about a large bundle's install size (ackBundleInstallationWarning) |
+| dry_run | no | `false` | Validate the edit and delete it instead of committing; nothing is published |
+| verbose_log | no | `false` | Print Google Play's HTTP code for each call |
 
 **Example:**
 ```yaml
-- google-play-deploy@1.0.0:
+- google-play-deploy@1.1.0:
     inputs:
       package_name: "com.example.myapp"
-      track: "alpha"
+      artifact_type: "aab"
+      track: "internal"
       service_account_json_var: "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"
 ```
 
 ---
-### gradle-build@1.0.0
+### gradle-build@1.1.0
 **Platform:** Android
 
-> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set.
+> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged.
 
-**Agent Notes:** Builds Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after build. Use set-java-version before this step.
+**Agent Notes:** Builds Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after build. Use set-java-version before this step. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
 **Requires:** steps: `git-clone`, `set-java-version`
 
@@ -1514,15 +1558,20 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | project_location | no | `.` | Root directory of the Android project |
-| build_type | no | `Release` | Build type (e.g. Release, Debug) |
-| gradle_task | no | `assembleRelease` | Gradle task to execute |
+| build_type | no | `Release` | Build type (e.g. Release, Debug), or aab for an app bundle: bundle<Variant> |
+| variant | no | - | Build variant (e.g. release, debug, prodRelease); names the bundle task when build_type is aab |
+| gradle_task | no | - | Gradle task to execute (overrides build_type). Left out: assembleRelease, assembleDebug for Debug, bundle<Variant> for aab |
 | gradle_options | no | - | Additional Gradle command-line options |
+| keystore_base64 | no | - | The keystore to sign with (.jks or .keystore), base64. Read from ANDROID_SIGNING_KEYSTORE_BASE64 when left out. With no keystore the build is not signed by this step, as in 1.0.0. The keystore reaches Gradle as the android.injected.signing.* properties, so the project needs no signing block; it is written to a temporary file outside the checkout and the artifacts and removed when Gradle is done |
+| keystore_password | no | - | The keystore's password. Read from ANDROID_SIGNING_KEYSTORE_PASSWORD when left out; needed with a keystore. Handed to Gradle through the environment, never on a command line |
+| key_alias | no | - | The alias of the key to sign with. Read from ANDROID_SIGNING_KEY_ALIAS when left out; needed with a keystore |
+| key_password | no | - | The key's password. Read from ANDROID_SIGNING_KEY_PASSWORD when left out; the keystore's password when that is unset too |
 
-**Outputs:** `CIBUILD_APK_PATH`, `CIBUILD_AAB_PATH`
+**Outputs:** `CIBUILD_APK_PATH`, `CIBUILD_AAB_PATH`, `CIBUILD_MAPPING_PATH`
 
 **Example:**
 ```yaml
-- gradle-build@1.0.0:
+- gradle-build@1.1.0:
     inputs:
       project_location: "."
       build_type: "Release"
@@ -1574,37 +1623,62 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### sign-apk@1.0.0
+### sign-apk@1.1.0
 **Platform:** Android
 
-> Signs APK or AAB files using apksigner or jarsigner with zipalign. Supports keystore from URL or local file path. Auto-detects signing tool if not specified.
+> Signs APK or AAB files using apksigner or jarsigner with zipalign. Supports keystore from URL or local file path. Auto-detects signing tool if not specified. Since 1.1.0 the keystore can be handed as base64 (keystore_base64), and each left-out keystore input is read from the ANDROID_SIGNING_ variable gradle-build reads. zipalign and apksigner are found under $ANDROID_HOME/build-tools when they are not on PATH. An app bundle is always signed with jarsigner. The artifacts keep the signed file only, and CIBUILD_APK_PATH / CIBUILD_AAB_PATH name it. Passwords reach the signer through the environment, never on a command line.
 
-**Agent Notes:** Use after gradle-build to sign the generated APK/AAB. Requires a keystore file and credentials. Set keystore_url, keystore_password, and keystore_alias inputs or env vars.
+**Agent Notes:** Use after gradle-build to sign the generated APK/AAB when the build itself is not signed (gradle-build 1.1.0 can sign through Gradle instead). Hand a keystore as keystore_base64 or keystore_url, with keystore_password and keystore_alias; left out, they are read from ANDROID_SIGNING_KEYSTORE_BASE64, ANDROID_SIGNING_KEYSTORE_PASSWORD and ANDROID_SIGNING_KEY_ALIAS, then from KEYSTORE_URL, KEYSTORE_PASSWORD and KEYSTORE_ALIAS. By default it signs the APK and the bundle the build exported. A step that finds nothing to sign fails.
 
 **Requires:** commands: `zipalign` | steps: `gradle-build`
 
 **Inputs:**
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| android_app | no | `$CIBUILD_APK_PATH` | Path(s) to APK or AAB files (pipe-separated) |
-| keystore_url | yes | - | Keystore file URL or local path (file://...) |
-| keystore_password | yes | - | Keystore password |
-| keystore_alias | yes | - | Key alias inside the keystore |
-| private_key_password | no | - | Private key password (defaults to keystore_password) |
+| android_app | no | - | Path(s) to APK or AAB files (pipe-separated). Left out: the APK and the bundle the build exported ($CIBUILD_APK_PATH and $CIBUILD_AAB_PATH) |
+| keystore_base64 | no | - | The keystore to sign with (.jks or .keystore), base64. Read from ANDROID_SIGNING_KEYSTORE_BASE64 when left out and keystore_url is not given. Written to a temporary file outside the checkout and the artifacts and removed when the step ends |
+| keystore_url | no | - | Keystore file URL or local path (file://...). Read from KEYSTORE_URL when neither it nor a base64 keystore is given |
+| keystore_password | no | - | Keystore password. Read from ANDROID_SIGNING_KEYSTORE_PASSWORD, then KEYSTORE_PASSWORD, when left out. Handed to the signer through the environment, never on a command line |
+| keystore_alias | no | - | Key alias inside the keystore. Read from ANDROID_SIGNING_KEY_ALIAS, then KEYSTORE_ALIAS, when left out |
+| private_key_password | no | - | Private key password. Read from ANDROID_SIGNING_KEY_PASSWORD when left out; defaults to keystore_password |
 | page_align | no | `automatic` | Page alignment for .so files: automatic | true | false |
-| signer_tool | no | `automatic` | Signing tool: automatic | apksigner | jarsigner |
-| output_name | no | - | Custom output artifact name (without extension) |
+| signer_tool | no | `automatic` | Signing tool for an APK: automatic | apksigner | jarsigner. An app bundle is always signed with jarsigner |
+| output_name | no | - | Custom output artifact name (without extension). Default: the input's name, without a trailing -unsigned, plus -signed |
 | verbose_log | no | `false` | Enable verbose logging |
 
-**Outputs:** `CIBUILD_SIGNED_APK_PATH`, `CIBUILD_SIGNED_AAB_PATH`
+**Outputs:** `CIBUILD_SIGNED_APK_PATH`, `CIBUILD_SIGNED_AAB_PATH`, `CIBUILD_APK_PATH`, `CIBUILD_AAB_PATH`
 
 **Example:**
 ```yaml
-- sign-apk@1.0.0:
+- sign-apk@1.1.0:
     inputs:
-      keystore_url: "file://./keystore.jks"
-      keystore_password: "$KEYSTORE_PASSWORD"
-      keystore_alias: "$KEYSTORE_ALIAS"
+      keystore_base64: "$ANDROID_SIGNING_KEYSTORE_BASE64"
+      keystore_password: "$ANDROID_SIGNING_KEYSTORE_PASSWORD"
+      keystore_alias: "$ANDROID_SIGNING_KEY_ALIAS"
+```
+
+---
+### ui-fidelity-render-android@1.0.0
+**Platform:** Android
+
+> Renders parameterless Jetpack Compose wrappers from a self-contained Gradle project to PNGs via Roborazzi + Robolectric on the JVM — no device, no emulator — on a macOS runner. Screens and their reference images are read at runtime from .ci/inputs/params.json ({ "screens": { "<ScreenName>": "<referenceFileBasename>" } }); reference files live at .ci/inputs/<basename>.
+
+**Agent Notes:** Ship the render project as a single package.tar.gz in the run-inputs directory (.ci/inputs/package.tar.gz): a self-contained Gradle project with a settings.gradle(.kts) at its root that carries its own Compose / Roborazzi / Robolectric dependencies (resolved from the runner's pre-baked caches). The step extracts it to a scratch directory, runs the Roborazzi record task (default recordRoborazziDebug) once from the project root, then locates each screen's Roborazzi golden (recorded from a test method named render<ScreenName> as build/outputs/roborazzi/...render<ScreenName>.png, or a flat <ScreenName>.png), trims it to its content, writes a reference-sized aligned copy, and reports dimensions — the same post-processing as the iOS render. Outputs inside the artifacts dir: ui-fidelity/rendered/<Screen>.png, ui-fidelity/references/<Screen>.png, ui-fidelity/aligned/<Screen>.png, and protocol-result.json (renderer "roborazzi-robolectric", one entry per screen in params.json order, relative paths only; always written, even on failure — with an empty screens array when params.json is absent or malformed). The result payload and artifact layout match the iOS render step, so the same download/compare flow works unchanged; the step renders and pairs the render with the reference, it does not score. Exit code is non-zero iff the archive was invalid or any screen is not "rendered". One Gradle module is one compile unit, so a wrapper compile error cannot be isolated to one screen: a build failure marks every screen RENDER_UNSUPPORTED with the sanitized Gradle diagnostic, while a screen whose PNG is absent after a successful build is RENDER_FAILED on its own. Archive problems are top-level structured errors recorded as a top-level error object while every screen entry is still written and the step exits non-zero: ANDROID_ARCHIVE_MISSING (no package.tar.gz), ANDROID_ARCHIVE_INVALID (unreadable, unsafe member paths, or not a single project root), ANDROID_ARCHIVE_TOO_LARGE (extracted bytes over 64 MiB), and ANDROID_PROJECT_ROOT_MISSING (no settings.gradle(.kts) at the project root).
+
+**Requires:** commands: `swift`, `tar` | steps: `git-clone`
+
+**Inputs:**
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| scale | no | `2` | Display scale factor used when reporting logical points; must match the density qualifier the render test pins (xhdpi = 2) |
+| gradle_task | no | `recordRoborazziDebug` | Gradle task that records the Roborazzi PNGs, run from the project root so Gradle resolves it in whichever module declares it |
+
+**Example:**
+```yaml
+- ui-fidelity-render-android@1.0.0:
+    inputs:
+      scale: 2
+      gradle_task: "recordRoborazziDebug"
 ```
 
 ---
@@ -1843,36 +1917,34 @@ Lint, unit tests, and Detekt static analysis — with Gradle caching:
 
 ### Android Release Workflow
 
-Version bump, build AAB, sign, and deploy to Google Play:
+Next version code, signed bundle, upload to Google Play's internal testing track. This is the release workflow `ci init` writes (with `android-build-number` added): the signing values and the Play key are secrets scoped to `release`, and nothing is written into the checkout.
 
 ```yaml
   release:
     envs:
-      - VERSION_NAME: "1.2.0"
+      - ANDROID_SIGNING_KEYSTORE_BASE64: ""    # ci secrets add ANDROID_SIGNING_KEYSTORE_BASE64 -w release
+      - ANDROID_SIGNING_KEYSTORE_PASSWORD: ""  # ci secrets add ANDROID_SIGNING_KEYSTORE_PASSWORD -w release
+      - ANDROID_SIGNING_KEY_ALIAS: ""          # ci secrets add ANDROID_SIGNING_KEY_ALIAS -w release
+      - ANDROID_SIGNING_KEY_PASSWORD: ""       # ci secrets add ANDROID_SIGNING_KEY_PASSWORD -w release
+      - GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ""   # ci secrets add GOOGLE_PLAY_SERVICE_ACCOUNT_JSON -w release
     steps:
-      - activate-ssh-key@1.0.0
       - set-java-version@1.0.0:
           inputs:
             java_version: "17"
-      - change-android-versioncode-and-versionname@1.0.0:
+      - android-build-number@1.0.0:
           inputs:
-            build_gradle_path: "$PROJECT_LOCATION/app/build.gradle"
-            new_version_name: "$VERSION_NAME"
-            new_version_code: "$CIBUILD_BUILD_NUMBER"
-      - gradle-build@1.0.0:
+            source: google-play
+            package_name: com.example.myapp
+      - gradle-build@1.1.0:                  # signs from the ANDROID_SIGNING_* names
           inputs:
             project_location: $PROJECT_LOCATION
-            gradle_task: bundleRelease
-      - sign-apk@1.0.0:
-          inputs:
-            keystore_url: "file://./release.keystore"
-            keystore_password: "$KEYSTORE_PASSWORD"
-            keystore_alias: "$KEYSTORE_ALIAS"
-      - google-play-deploy@1.0.0:
+            build_type: aab
+            variant: release
+      - google-play-deploy@1.1.0:            # key from GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
           inputs:
             package_name: com.example.myapp
-            track: production
-            status: draft
+            artifact_type: aab
+            track: internal
 ```
 
 ### Android UI Testing

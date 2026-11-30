@@ -107,9 +107,13 @@ ci run .ci/pipelines/cibuild.yml -w release    # Run a specific workflow
 Secrets are stored locally in `.cibuild-secrets.json` and never committed.
 
 ```bash
-ci secrets add KEYSTORE_PASSWORD pipeline.yml
-ci secrets add KEYSTORE_BASE64 pipeline.yml --file release.keystore
 ci secrets add SLACK_WEBHOOK pipeline.yml -w release
+# Android release signing (gradle-build 1.1 reads these when its inputs are left out)
+base64 < release.keystore > release.keystore.b64
+ci secrets add ANDROID_SIGNING_KEYSTORE_BASE64 pipeline.yml --file release.keystore.b64 -w release
+ci secrets add ANDROID_SIGNING_KEYSTORE_PASSWORD pipeline.yml -w release
+ci secrets add ANDROID_SIGNING_KEY_ALIAS pipeline.yml -w release
+ci secrets add ANDROID_SIGNING_KEY_PASSWORD pipeline.yml -w release
 ```
 
 ### Deploy to GitHub
