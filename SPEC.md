@@ -1339,12 +1339,12 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### android-build-number@1.0.0
+### android-build-number@1.1.0
 **Platform:** Android
 
 > Sets the version code the Android build gets, from one of two sources: the next code after the highest one already uploaded to Google Play for the package, or a number it is given. Off by default. No project file is edited and the version name is never changed: the code is handed to gradle-build, which passes it to the Android Gradle plugin through an init script outside the checkout.
 
-**Agent Notes:** Place before gradle-build. Nothing happens unless source is set: source off (default) leaves the project's own version code. source google-play signs in to the Google Play Developer API with the service account key google-play-deploy uses (GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, or service_account_json_var / service_account_json_key_path), opens an edit for package_name, reads every bundle, APK and track release in it, deletes the edit again (nothing is changed on Google Play) and uses the next code after the highest (1 when none). Any failed lookup stops the step with a plain reason, Google's own words added when it gave some; it never guesses. It is not asked in local mode. source given uses version_code as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). A version code is a whole number from 1 to 2100000000. gradle-build sets it on every output of every application variant.
+**Agent Notes:** Place before gradle-build. Nothing happens unless source is set: source off (default) leaves the project's own version code. source google-play signs in to the Google Play Developer API with the service account key google-play-deploy uses (GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, or service_account_json_var / service_account_json_key_path; with no key, a fresh access token from the URL in GOOGLE_PLAY_ACCESS_TOKEN_URL, else the one in GOOGLE_PLAY_ACCESS_TOKEN), opens an edit for package_name, reads every bundle, APK and track release in it, deletes the edit again (nothing is changed on Google Play) and uses the next code after the highest (1 when none). Any failed lookup stops the step with a plain reason, Google's own words added when it gave some; it never guesses. It is not asked in local mode. source given uses version_code as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). A version code is a whole number from 1 to 2100000000. gradle-build sets it on every output of every application variant.
 
 **Requires:** steps: `git-clone`
 
@@ -1356,16 +1356,19 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 | package_name | no | - | google-play: the app's package name (e.g. com.example.app), or one $VARIABLE |
 | service_account_json_var | no | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | google-play: the variable holding the Google Play service account key JSON |
 | service_account_json_key_path | no | - | google-play: path to the service account key file; wins over service_account_json_var |
+| access_token_var | no | `GOOGLE_PLAY_ACCESS_TOKEN` | google-play: the variable holding a short-lived access token for the androidpublisher scope; used only when no key is given |
+| access_token_url_var | no | `GOOGLE_PLAY_ACCESS_TOKEN_URL` | google-play: the variable holding a URL that returns a fresh access token (POST with the bearer in access_token_url_auth_var; JSON with access_token). Asked right before Google Play when no key is given; when it gives none, the token in access_token_var is used |
+| access_token_url_auth_var | no | `GOOGLE_PLAY_ACCESS_TOKEN_URL_AUTH` | google-play: the variable holding the bearer credential for access_token_url_var |
 
 **Outputs:** `CIBUILD_ANDROID_VERSION_CODE`
 
 **Example:**
 ```yaml
-- android-build-number@1.0.0:
+- android-build-number@1.1.0:
     inputs:
       source: google-play
       package_name: com.example.app
-- android-build-number@1.0.0:
+- android-build-number@1.1.0:
     inputs:
       source: given
       version_code: "$CIBUILD_BUILD_NUMBER"
@@ -1506,12 +1509,12 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### google-play-deploy@1.1.0
+### google-play-deploy@1.2.0
 **Platform:** Android
 
-> Uploads a signed app bundle (AAB) or APK to a Google Play track through the Google Play Developer API, in one edit: upload, the mapping file when the build kept one, the track's release, commit. Needs only bash, curl and node. Requires a Google Play service account key as a secret. Skipped in local mode.
+> Uploads a signed app bundle (AAB) or APK to a Google Play track through the Google Play Developer API, in one edit: upload, the mapping file when the build kept one, the track's release, commit. Needs only bash, curl and node. Requires a Google Play service account key as a secret, or a short-lived access token for the Google Play Developer API. Skipped in local mode.
 
-**Agent Notes:** Place after gradle-build (build_type aab for a bundle). Signs in with the service account key in GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (or service_account_json_var / service_account_json_key_path), opens an edit for package_name, uploads the bundle or APK (CIBUILD_AAB_PATH / CIBUILD_APK_PATH, or app_path), uploads CIBUILD_MAPPING_PATH for the version code when present, sets the release on track (default alpha; use internal for internal testing) and commits. Any refusal fails the step with Google's own words and deletes the edit, so nothing is half-published. After a successful upload it prints one line: "▸ INVARN_GOOGLE_PLAY_UPLOAD:" followed by a JSON object with status "uploaded" and, when known, package, version, version_code (the code Google answered) and track. dry_run validates the edit and deletes it instead of committing. The key and the access token never reach the log. Skipped in local mode.
+**Agent Notes:** Place after gradle-build (build_type aab for a bundle). Signs in with the service account key in GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (or service_account_json_var / service_account_json_key_path); with no key it uses a short-lived access token, so no key has to exist: a fresh one from the URL in GOOGLE_PLAY_ACCESS_TOKEN_URL (access_token_url_var, asked right before the upload with the bearer in GOOGLE_PLAY_ACCESS_TOKEN_URL_AUTH), else the one in GOOGLE_PLAY_ACCESS_TOKEN (access_token_var). Opens an edit for package_name, uploads the bundle or APK (CIBUILD_AAB_PATH / CIBUILD_APK_PATH, or app_path), uploads CIBUILD_MAPPING_PATH for the version code when present, sets the release on track (default alpha; use internal for internal testing) and commits. Any refusal fails the step with Google's own words and deletes the edit, so nothing is half-published. After a successful upload it prints one line: "▸ INVARN_GOOGLE_PLAY_UPLOAD:" followed by a JSON object with status "uploaded" and, when known, package, version, version_code (the code Google answered) and track. dry_run validates the edit and deletes it instead of committing. The key and the access token never reach the log. Skipped in local mode.
 
 **Requires:** commands: `curl`, `node` | steps: `gradle-build`
 
@@ -1521,6 +1524,9 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 | artifact_type | no | `apk` | Which build output to upload first: 'aab' (the app bundle) or 'apk'. A file found by app_path is uploaded as a bundle when it ends in .aab, else as an APK. |
 | service_account_json_var | no | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Env var name containing the service account JSON |
 | service_account_json_key_path | no | - | Path to the service account JSON key file; wins over service_account_json_var |
+| access_token_var | no | `GOOGLE_PLAY_ACCESS_TOKEN` | Env var name containing a short-lived access token for the androidpublisher scope; used only when no key is given |
+| access_token_url_var | no | `GOOGLE_PLAY_ACCESS_TOKEN_URL` | Env var name containing a URL that returns a fresh access token (POST with the bearer in access_token_url_auth_var; JSON with access_token). Asked right before Google Play when no key is given; when it gives none, the token in access_token_var is used |
+| access_token_url_auth_var | no | `GOOGLE_PLAY_ACCESS_TOKEN_URL_AUTH` | Env var name containing the bearer credential for access_token_url_var |
 | package_name | yes | - | Android application package name (e.g. com.example.app), or one $VARIABLE |
 | app_path | no | - | Path to the APK or AAB file to upload (one per line; the first that exists). Default: the file the build exported |
 | track | no | `alpha` | Google Play track (internal, alpha, beta, production, or a closed testing track's name) |
@@ -1536,7 +1542,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 **Example:**
 ```yaml
-- google-play-deploy@1.1.0:
+- google-play-deploy@1.2.0:
     inputs:
       package_name: "com.example.myapp"
       artifact_type: "aab"
