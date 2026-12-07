@@ -158,7 +158,7 @@ Steps produce outputs (environment variables, files) that downstream steps consu
 | `set-java-version` | — (no step deps) | Sets `JAVA_HOME`; must run before any Gradle step |
 | `install-missing-android-tools` | — (needs source code) | Validates `ANDROID_HOME` and `gradlew`; run before Gradle steps |
 | `change-android-versioncode-and-versionname` | — (needs source code) | Modifies `build.gradle` in repo; run before `gradle-build` |
-| `android-build-number` | — (needs source code) | Publishes `CIBUILD_ANDROID_VERSION_CODE` (Google Play's highest plus one, or a given number); run before `gradle-build`, which hands it to Gradle through an init script. Edits no file |
+| `android-build-number` | — (needs source code) | Publishes `CIBUILD_ANDROID_VERSION_CODE` (Google Play's highest plus one, or the project's own when higher; or a given number); run before `gradle-build`, which hands it to Gradle through an init script. Edits no file |
 | `android-lint` | `set-java-version` | Runs Gradle lint task |
 | `detekt` | `set-java-version` | Runs Gradle detekt task |
 | `android-unit-test` | `set-java-version` | Runs Gradle test task |
@@ -1278,7 +1278,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ### android-build@1.1.0
 **Platform:** Android
 
-> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged.
+> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won.
 
 **Agent Notes:** Alternative to gradle-build that accepts higher-level inputs (variant, module, build_type) instead of direct gradle_task. Same executor as gradle-build under the hood. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
@@ -1339,19 +1339,19 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### android-build-number@1.1.0
+### android-build-number@1.2.0
 **Platform:** Android
 
-> Sets the version code the Android build gets, from one of two sources: the next code after the highest one already uploaded to Google Play for the package, or a number it is given. Off by default. No project file is edited and the version name is never changed: the code is handed to gradle-build, which passes it to the Android Gradle plugin through an init script outside the checkout.
+> Sets the version code the Android build gets, from one of two sources: the next code after the highest one already uploaded to Google Play for the package, or a number it is given. Off by default. A Google Play code never undoes a higher one the project sets itself: the build gets the higher of the two, and the log says which won. No project file is edited and the version name is never changed: the code is handed to gradle-build, which passes it to the Android Gradle plugin through an init script outside the checkout.
 
-**Agent Notes:** Place before gradle-build. Nothing happens unless source is set: source off (default) leaves the project's own version code. source google-play signs in to the Google Play Developer API with the service account key google-play-deploy uses (GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, or service_account_json_var / service_account_json_key_path; with no key, a fresh access token from the URL in GOOGLE_PLAY_ACCESS_TOKEN_URL, else the one in GOOGLE_PLAY_ACCESS_TOKEN), opens an edit for package_name, reads every bundle, APK and track release in it, deletes the edit again (nothing is changed on Google Play) and uses the next code after the highest (1 when none). Any failed lookup stops the step with a plain reason, Google's own words added when it gave some; it never guesses. It is not asked in local mode. source given uses version_code as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). A version code is a whole number from 1 to 2100000000. gradle-build sets it on every output of every application variant.
+**Agent Notes:** Place before gradle-build. Nothing happens unless source is set: source off (default) leaves the project's own version code. source google-play signs in to the Google Play Developer API with the service account key google-play-deploy uses (GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, or service_account_json_var / service_account_json_key_path; with no key, a fresh access token from the URL in GOOGLE_PLAY_ACCESS_TOKEN_URL, else the one in GOOGLE_PLAY_ACCESS_TOKEN), opens an edit for package_name, reads every bundle, APK and track release in it, deletes the edit again (nothing is changed on Google Play) and uses the next code after the highest (1 when none), or the project's own version code for the variant when that is higher (gradle-build compares them and logs one line naming which won; this holds for every pinned version). Any failed lookup stops the step with a plain reason, Google's own words added when it gave some; it never guesses. It is not asked in local mode. source given uses version_code as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). A version code is a whole number from 1 to 2100000000. gradle-build sets it on every output of every application variant.
 
 **Requires:** steps: `git-clone`
 
 **Inputs:**
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| source | no | `off` | off (the project's own version code stands) | google-play (the next code after the highest uploaded to Google Play for package_name; 1 when none) | given (version_code as it is) |
+| source | no | `off` | off (the project's own version code stands) | google-play (the next code after the highest uploaded to Google Play for package_name, 1 when none; the project's own when that is higher) | given (version_code as it is) |
 | version_code | no | `$CIBUILD_BUILD_NUMBER` | given: the version code to use (a whole number from 1 to 2100000000, or one $VARIABLE) |
 | package_name | no | - | google-play: the app's package name (e.g. com.example.app), or one $VARIABLE |
 | service_account_json_var | no | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | google-play: the variable holding the Google Play service account key JSON |
@@ -1360,15 +1360,15 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 | access_token_url_var | no | `GOOGLE_PLAY_ACCESS_TOKEN_URL` | google-play: the variable holding a URL that returns a fresh access token (POST with the bearer in access_token_url_auth_var; JSON with access_token). Asked right before Google Play when no key is given; when it gives none, the token in access_token_var is used |
 | access_token_url_auth_var | no | `GOOGLE_PLAY_ACCESS_TOKEN_URL_AUTH` | google-play: the variable holding the bearer credential for access_token_url_var |
 
-**Outputs:** `CIBUILD_ANDROID_VERSION_CODE`
+**Outputs:** `CIBUILD_ANDROID_VERSION_CODE`, `CIBUILD_ANDROID_VERSION_CODE_RULE`
 
 **Example:**
 ```yaml
-- android-build-number@1.1.0:
+- android-build-number@1.2.0:
     inputs:
       source: google-play
       package_name: com.example.app
-- android-build-number@1.1.0:
+- android-build-number@1.2.0:
     inputs:
       source: given
       version_code: "$CIBUILD_BUILD_NUMBER"
@@ -1554,7 +1554,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ### gradle-build@1.1.0
 **Platform:** Android
 
-> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged.
+> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won.
 
 **Agent Notes:** Builds Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after build. Use set-java-version before this step. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
