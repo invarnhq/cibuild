@@ -136,6 +136,7 @@ Steps produce outputs (environment variables, files) that downstream steps consu
 | `swiftlint` | — (needs source code) | Reads Swift source files from repo |
 | `certificate-installer` | — (no step deps) | Installs certs into macOS keychain; run before any signing step |
 | `ios-build-number` | — (needs source code) | Publishes `CIBUILD_ARCHIVE_BUILD_NUMBER` (App Store Connect's highest plus one, or a given number); run before `xcode-archive`, which hands it to Xcode as `CURRENT_PROJECT_VERSION`. Edits no file |
+| `ios-version-name` | — (needs source code) | Publishes `CIBUILD_ARCHIVE_VERSION_NAME` (a given version name; empty leaves the project's own); run before `xcode-archive`, which hands it to Xcode as `MARKETING_VERSION`. Edits no file |
 | `ios-resign` | `certificate-installer`, and an ipa (`xcode-archive` or a given path) | Signs the ipa again with installed profiles, nested targets first; writes the new ipa to the deploy folder as `CIBUILD_RESIGNED_IPA_PATH` |
 | `set-xcode-build-number` | — (needs source code) | Modifies `Info.plist` in repo; run before `xcode-archive` |
 | `set-ios-version` | — (needs source code) | Modifies `Info.plist` in repo; run before `xcode-archive` |
@@ -144,7 +145,7 @@ Steps produce outputs (environment variables, files) that downstream steps consu
 | `xcode-build-for-test` | dependency step if used | Produces `.xctestrun` bundle |
 | `xcode-test-without-building` | `xcode-build-for-test` | Consumes `CIBUILD_XCTESTRUN_PATH` and `CIBUILD_TEST_BUNDLE_DIR` |
 | `xcode-build-for-simulator` | dependency step if used | Produces `.app` for simulator |
-| `xcode-archive` | dependency step if used, `certificate-installer` (if manual signing), `set-xcode-build-number` or `ios-build-number` (if versioning) | Produces `CIBUILD_IPA_PATH`, `CIBUILD_XCARCHIVE_PATH`, `CIBUILD_DSYM_PATH` |
+| `xcode-archive` | dependency step if used, `certificate-installer` (if manual signing), `set-xcode-build-number`, `ios-build-number` or `ios-version-name` (if versioning) | Produces `CIBUILD_IPA_PATH`, `CIBUILD_XCARCHIVE_PATH`, `CIBUILD_DSYM_PATH` |
 | `export-xcarchive` | `xcode-archive` (or any step producing `.xcarchive`) | Consumes `CIBUILD_XCARCHIVE_PATH`, exports IPA |
 | `ios-archive` | `xcodebuild` | Packages `.app` into IPA |
 | `app-store-deploy` | `xcode-archive` | Uploads `CIBUILD_IPA_PATH` to App Store Connect |
@@ -159,10 +160,11 @@ Steps produce outputs (environment variables, files) that downstream steps consu
 | `install-missing-android-tools` | — (needs source code) | Validates `ANDROID_HOME` and `gradlew`; run before Gradle steps |
 | `change-android-versioncode-and-versionname` | — (needs source code) | Modifies `build.gradle` in repo; run before `gradle-build` |
 | `android-build-number` | — (needs source code) | Publishes `CIBUILD_ANDROID_VERSION_CODE` (Google Play's highest plus one, or the project's own when higher; or a given number); run before `gradle-build`, which hands it to Gradle through an init script. Edits no file |
+| `android-version-name` | — (needs source code) | Publishes `CIBUILD_ANDROID_VERSION_NAME` (a given version name; empty leaves the project's own); run before `gradle-build`, which hands it to Gradle through an init script. Edits no file |
 | `android-lint` | `set-java-version` | Runs Gradle lint task |
 | `detekt` | `set-java-version` | Runs Gradle detekt task |
 | `android-unit-test` | `set-java-version` | Runs Gradle test task |
-| `gradle-build` | `set-java-version`, `change-android-versioncode-and-versionname` or `android-build-number` (if versioning), `install-missing-android-tools` (if needed) | Produces `CIBUILD_APK_PATH` or `CIBUILD_AAB_PATH` |
+| `gradle-build` | `set-java-version`, `change-android-versioncode-and-versionname`, `android-build-number` or `android-version-name` (if versioning), `install-missing-android-tools` (if needed) | Produces `CIBUILD_APK_PATH` or `CIBUILD_AAB_PATH` |
 | `android-build` | `set-java-version` | Same executor as `gradle-build` |
 | `android-build-for-ui-testing` | `set-java-version` | Produces app + test APKs for instrumented tests |
 | `sign-apk` | `gradle-build` or `android-build` | Consumes `CIBUILD_APK_PATH` and `CIBUILD_AAB_PATH`; leaves the signed file only and points them (and `CIBUILD_SIGNED_APK_PATH` / `CIBUILD_SIGNED_AAB_PATH`) at it |
@@ -194,7 +196,7 @@ When composing a workflow, follow this general ordering:
 4. Environment setup (`set-java-version`, `flutter-installer`)
 5. Dependency installation (`cocoapods-install`, `carthage`, `install-missing-android-tools`)
 6. Linting (`swiftlint`, `android-lint`, `detekt`)
-7. Version management (`ios-build-number`, `set-xcode-build-number`, `set-ios-version`, `android-build-number`, `change-android-versioncode-and-versionname`)
+7. Version management (`ios-build-number`, `ios-version-name`, `set-xcode-build-number`, `set-ios-version`, `android-build-number`, `android-version-name`, `change-android-versioncode-and-versionname`)
 8. Code signing setup (`certificate-installer`, `file` for keystores)
 9. Testing (`xcode-test`, `android-unit-test`, `flutter-test`)
 10. Build / Archive (`xcode-archive`, `gradle-build`, `flutter-build`)
@@ -911,6 +913,30 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
+### ios-version-name@1.0.0
+**Platform:** iOS
+
+> Sets the version name (the marketing version users see) the archive gets. Empty leaves the project's own. No project file is edited and the build number is never changed: the version is handed to xcode-archive, which passes it to Xcode as the MARKETING_VERSION build setting, so projects with a generated Info.plist get it too, and writes it into the archived app when its Info.plist gives its own version.
+
+**Agent Notes:** Place before xcode-archive. version_name is a version or one $VARIABLE holding it; empty (left out, or a variable holding nothing) leaves the project's own version and publishes nothing. A version is up to three whole numbers joined by dots (2.5.0), as CFBundleShortVersionString allows; anything else stops the step with a plain reason. An Info.plist that writes CFBundleShortVersionString as a plain value rather than $(MARKETING_VERSION) gets the name too: xcode-archive writes it into the archived app (and its app extensions that hold a version) before the export signs it, never into the checkout. Pair with ios-build-number to set the build number; each leaves the other alone.
+
+**Requires:** steps: `git-clone`
+
+**Inputs:**
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| version_name | no | - | The version name to use (up to three whole numbers joined by dots, e.g. 2.5.0), or one $VARIABLE; empty leaves the project's own |
+
+**Outputs:** `CIBUILD_ARCHIVE_VERSION_NAME`
+
+**Example:**
+```yaml
+- ios-version-name@1.0.0:
+    inputs:
+      version_name: "$IOS_VERSION_NAME"
+```
+
+---
 ### ota-install@1.0.0
 **Platform:** iOS
 
@@ -1067,7 +1093,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 > Runs the full xcodebuild archive and export flow, producing a signed IPA, an xcarchive, and dSYM files. Handles ExportOptions.plist generation, code-signing configuration, and bitcode settings automatically.
 
-**Agent Notes:** Full archive+export flow. Use after git-clone and dependency installation steps (cocoapods-install, spm-resolve, etc.). For App Store distribution, set distribution_method to app-store. The step auto-generates ExportOptions.plist unless export_options_plist_content is provided explicitly. Follow with app-store-deploy for App Store / TestFlight uploads, or ota-install for ad-hoc OTA distribution. To sign with a certificate and profiles instead of an API key (the only route for an enterprise account), run certificate-installer first and set automatic_code_signing to installed-files: every app and app extension target is signed manually with the profile named for its bundle id in provisioning_profiles, whatever signing style the project itself uses, and Swift package and other non-app targets are handed no profile. An app target with no profile line stops the step naming the target. team_id, provisioning_profiles and distribution_method are read from IOS_SIGNING_TEAM_ID, IOS_SIGNING_PROFILE_LINES and IOS_SIGNING_EXPORT_KIND when left out. automatic_code_signing apple-id is refused. A build number set by an earlier ios-build-number step (CIBUILD_ARCHIVE_BUILD_NUMBER) is handed to Xcode as the CURRENT_PROJECT_VERSION build setting; no project file is edited. Without one the project's own build number stands. An install export (enterprise, ad-hoc / release-testing, development / debugging) adds the URL scheme invarn-<bundle id> to the main app's Info.plist inside the xcarchive before the export signs it, so an install page can open the installed app; the project is not edited, the app's own URL types are kept, and nothing is added when the app already has a scheme that names it. App Store / TestFlight exports never get it.
+**Agent Notes:** Full archive+export flow. Use after git-clone and dependency installation steps (cocoapods-install, spm-resolve, etc.). For App Store distribution, set distribution_method to app-store. The step auto-generates ExportOptions.plist unless export_options_plist_content is provided explicitly. Follow with app-store-deploy for App Store / TestFlight uploads, or ota-install for ad-hoc OTA distribution. To sign with a certificate and profiles instead of an API key (the only route for an enterprise account), run certificate-installer first and set automatic_code_signing to installed-files: every app and app extension target is signed manually with the profile named for its bundle id in provisioning_profiles, whatever signing style the project itself uses, and Swift package and other non-app targets are handed no profile. An app target with no profile line stops the step naming the target. team_id, provisioning_profiles and distribution_method are read from IOS_SIGNING_TEAM_ID, IOS_SIGNING_PROFILE_LINES and IOS_SIGNING_EXPORT_KIND when left out. automatic_code_signing apple-id is refused. A build number set by an earlier ios-build-number step (CIBUILD_ARCHIVE_BUILD_NUMBER) is handed to Xcode as the CURRENT_PROJECT_VERSION build setting; no project file is edited. Without one the project's own build number stands. A version name set by an earlier ios-version-name step (CIBUILD_ARCHIVE_VERSION_NAME) is handed to Xcode as the MARKETING_VERSION build setting the same way, and written into the main app's Info.plist (and its app extensions that hold a version) inside the xcarchive when the archived app gives another version, as an Info.plist that writes its version as plain text does; the export signs it again and the project is not edited. Without one the project's own version stands. An install export (enterprise, ad-hoc / release-testing, development / debugging) adds the URL scheme invarn-<bundle id> to the main app's Info.plist inside the xcarchive before the export signs it, so an install page can open the installed app; the project is not edited, the app's own URL types are kept, and nothing is added when the app already has a scheme that names it. App Store / TestFlight exports never get it.
 
 **Requires:** commands: `xcodebuild` | steps: `git-clone`
 
@@ -1278,7 +1304,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ### android-build@1.1.0
 **Platform:** Android
 
-> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won.
+> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
 
 **Agent Notes:** Alternative to gradle-build that accepts higher-level inputs (variant, module, build_type) instead of direct gradle_task. Same executor as gradle-build under the hood. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
@@ -1429,6 +1455,30 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
+### android-version-name@1.0.0
+**Platform:** Android
+
+> Sets the version name (what users see) the Android build gets. Empty leaves the project's own. No project file is edited and the version code is never changed: the name is handed to gradle-build, which sets it on every output of every application variant through an init script outside the checkout.
+
+**Agent Notes:** Place before gradle-build (or android-build). version_name is a name or one $VARIABLE holding it; empty (left out, or a variable holding nothing) leaves the project's own version name and publishes nothing. A name is a letter or digit first, then letters, digits, dots, dashes, underscores, plus signs, spaces or parentheses, at most 100 characters (2.5.0, 2.5.0-beta1, 2.5.0 (318)); anything else stops the step with a plain reason. Pair with android-build-number to set the version code; each leaves the other alone.
+
+**Requires:** steps: `git-clone`
+
+**Inputs:**
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| version_name | no | - | The version name to use (a letter or digit first, then letters, digits, dots, dashes, underscores, plus signs, spaces or parentheses; at most 100 characters), or one $VARIABLE; empty leaves the project's own |
+
+**Outputs:** `CIBUILD_ANDROID_VERSION_NAME`
+
+**Example:**
+```yaml
+- android-version-name@1.0.0:
+    inputs:
+      version_name: "$ANDROID_VERSION_NAME"
+```
+
+---
 ### apk-info@1.0.0
 **Platform:** Android
 
@@ -1554,7 +1604,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ### gradle-build@1.1.0
 **Platform:** Android
 
-> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won.
+> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
 
 **Agent Notes:** Builds Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after build. Use set-java-version before this step. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
