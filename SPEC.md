@@ -840,19 +840,19 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### ios-build-number@1.0.0
+### ios-build-number@1.1.0
 **Platform:** iOS
 
-> Sets the build number the archive gets, from one of two sources: the next number after the highest one already uploaded to App Store Connect for the app's current version, or a number it is given. Off by default. No project file is edited and the marketing version is never changed: the number is handed to xcode-archive, which passes it to Xcode as the CURRENT_PROJECT_VERSION build setting, so projects with a generated Info.plist get it too.
+> Sets the build number the archive gets, from one of two sources: the next number after the highest one already uploaded to App Store Connect for the app's current version (the version name ios-version-name set, when it ran before), or a number it is given. Off by default. No project file is edited and the marketing version is never changed: the number is handed to xcode-archive, which passes it to Xcode as the CURRENT_PROJECT_VERSION build setting, so projects with a generated Info.plist get it too.
 
-**Agent Notes:** Place before xcode-archive. Nothing happens unless source is set: source off (default) leaves the project's own build number. source app-store-connect reads the app target's bundle id and version from the project's build settings (project_path, scheme, configuration; a version written plainly in the Info.plist wins over MARKETING_VERSION), asks App Store Connect with the API key app-store-deploy uses (APPLE_API_KEY_ID, APPLE_API_ISSUER_ID, APPLE_API_KEY_PATH) for every build uploaded for that version, and uses the next number after the highest (1 when none; a dotted number goes up in its last part). Any failed lookup stops the step with a plain message and never guesses. It is not asked in local mode. source given uses build_number as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). An Info.plist that writes CFBundleVersion as a plain number rather than $(CURRENT_PROJECT_VERSION) keeps that number.
+**Agent Notes:** Place before xcode-archive, and after ios-version-name when that is used. Nothing happens unless source is set: source off (default) leaves the project's own build number. source app-store-connect reads the app target's bundle id and version from the project's build settings (project_path, scheme, configuration; a version written plainly in the Info.plist wins over MARKETING_VERSION). When ios-version-name ran before it and set a version name (CIBUILD_ARCHIVE_VERSION_NAME), that name is the version instead, since it is the one the ipa carries; the log says which version was numbered for and where it came from (this holds for every pinned version). It asks App Store Connect with the API key app-store-deploy uses (APPLE_API_KEY_ID, APPLE_API_ISSUER_ID, APPLE_API_KEY_PATH) for every build uploaded for that version, and uses the next number after the highest (1 when none; a dotted number goes up in its last part). Any failed lookup stops the step with a plain message and never guesses. It is not asked in local mode. source given uses build_number as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). An Info.plist that writes CFBundleVersion as a plain number rather than $(CURRENT_PROJECT_VERSION) keeps that number.
 
 **Requires:** commands: `xcodebuild` | steps: `git-clone`
 
 **Inputs:**
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| source | no | `off` | off (the project's own number stands) | app-store-connect (the next number after the highest uploaded for the app's current version; 1 when none) | given (build_number as it is) |
+| source | no | `off` | off (the project's own number stands) | app-store-connect (the next number after the highest uploaded for the app's current version, or for the version name ios-version-name set; 1 when none) | given (build_number as it is) |
 | build_number | no | `$CIBUILD_BUILD_NUMBER` | given: the build number to use (up to three whole numbers joined by dots, or one $VARIABLE) |
 | project_path | no | - | app-store-connect: path to the .xcodeproj or .xcworkspace whose build settings hold the app's bundle id and version |
 | scheme | no | - | app-store-connect: the scheme whose app target is read |
@@ -918,7 +918,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 > Sets the version name (the marketing version users see) the archive gets. Empty leaves the project's own. No project file is edited and the build number is never changed: the version is handed to xcode-archive, which passes it to Xcode as the MARKETING_VERSION build setting, so projects with a generated Info.plist get it too, and writes it into the archived app when its Info.plist gives its own version.
 
-**Agent Notes:** Place before xcode-archive. version_name is a version or one $VARIABLE holding it; empty (left out, or a variable holding nothing) leaves the project's own version and publishes nothing. A version is up to three whole numbers joined by dots (2.5.0), as CFBundleShortVersionString allows; anything else stops the step with a plain reason. An Info.plist that writes CFBundleShortVersionString as a plain value rather than $(MARKETING_VERSION) gets the name too: xcode-archive writes it into the archived app (and its app extensions that hold a version) before the export signs it, never into the checkout. Pair with ios-build-number to set the build number; each leaves the other alone.
+**Agent Notes:** Place before xcode-archive. version_name is a version or one $VARIABLE holding it; empty (left out, or a variable holding nothing) leaves the project's own version and publishes nothing. A version is up to three whole numbers joined by dots (2.5.0), as CFBundleShortVersionString allows; anything else stops the step with a plain reason. An Info.plist that writes CFBundleShortVersionString as a plain value rather than $(MARKETING_VERSION) gets the name too: xcode-archive writes it into the archived app (and its app extensions that hold a version) before the export signs it, never into the checkout. Pair with ios-build-number to set the build number; each leaves the other alone. Place it before ios-build-number: App Store Connect is then asked about this version's builds, the version the ipa carries.
 
 **Requires:** steps: `git-clone`
 
