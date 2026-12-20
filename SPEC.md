@@ -290,6 +290,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 ## 5. Step Catalog
 
+Each heading gives a step's current version. A step has one implementation: naming its current version or any earlier one (`google-play-deploy@1.0.0`) runs the current step. Each step has a base version, the version it had when step versions started to be recorded; the base and everything before it need nothing new (what earlier versions added is described in the step's own text). **Versions** gives the base when it is not 1.0.0, then each version after the base and the variables it reads when set; every one of them is optional, so an unset value keeps the earlier behaviour. A step with no **Versions** line is at base 1.0.0 with nothing after it. A version of the step's own major number newer than its current one stops the pipeline before anything runs (`Unknown step version: <name>@<version>. This cibuild has <name> up to <current>; update cibuild, or ask for <current> or lower.`). Not refused, and run as the current step: a version with another major number (another tool's numbering, as in pipelines written for Bitrise), and every step of a pipeline that declares `default_step_lib_source`. The build log names the version each step ran (`[step_<n>] Step: <name>@<version>`) and the cibuild that ran the build (`cibuild <version>`).
+
 <!-- BEGIN STEP CATALOG -->
 
 ### activate-ssh-key@1.0.0
@@ -321,6 +323,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 > Restores cached files from previous builds. Uses a cache key for content-based invalidation. Skipped in local mode.
 
 **Agent Notes:** Restores cached files from previous builds. Skipped in local mode. Place early in workflow (after git-clone) to restore dependencies. Use the technology input for automatic configuration (cocoapods, carthage, spm, gradle, kmm, npm, yarn, dart). When technology is set, cache_key and cache_paths are ignored — the step auto-detects the lockfile and paths. For custom caching, set cache_key and cache_paths manually. To restore several caches in one step, list them under caches, each with its own cache_key, cache_paths and fallback_key_prefixes; caches is not combined with cache_key or technology. Each cache prints its own outcome line, in list order, and one cache that fails does not stop the others. Every cache key is scoped to the repository (its origin remote), so repositories never share caches. When cibuild itself runs with CIBUILD_CACHE_NAMESPACE set (1 to 64 lowercase letters, digits and '-'), that namespace is part of the scope as well, so the same repository gets separate caches in each namespace; a pipeline's own envs cannot change it.
+
+**Versions:** base 1.1.0
 
 **Inputs:**
 | Name | Required | Default | Description |
@@ -358,6 +362,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 **Agent Notes:** Saves files to cache for future builds. Skipped in local mode. Place at end of workflow after build succeeds. Use the technology input for automatic configuration (cocoapods, carthage, spm, gradle, kmm, npm, yarn, dart). When technology is set, cache_key and cache_paths are ignored. For custom caching, set cache_key and cache_paths manually. Supports path identifiers: "derived_data:pattern", "builds:pattern". To save several caches in one step, list them under caches, each with its own cache_key, cache_paths, skip_on_exact_hit and ignore_check_on_paths; caches is not combined with cache_key or technology. skip_on_exact_hit is decided per cache: only the caches whose own key was an exact hit are skipped. Every cache key is scoped to the repository (its origin remote), so repositories never share caches. When cibuild itself runs with CIBUILD_CACHE_NAMESPACE set (1 to 64 lowercase letters, digits and '-'), that namespace is part of the scope as well, so the same repository gets separate caches in each namespace; a pipeline's own envs cannot change it.
 
+**Versions:** base 1.1.0
+
 **Inputs:**
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
@@ -382,6 +388,29 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
           cache_paths: [ ~/Library/Developer/cibuild/cibuild-derived-data/build-app/SourcePackages ]
         - cache_key: compilecache-$CIBUILD_STACK
           cache_paths: [ ~/Library/Developer/cibuild/compilation-cache ]
+```
+
+---
+### crashlytics-symbols-upload@1.0.0
+**Platform:** All
+
+> Uploads the dSYMs of an iPhone archive to Firebase Crashlytics, so crash reports show readable stack traces, with Firebase's upload-symbols (as the Firebase iOS SDK 13.3.0 ships it, pinned by its sha256, kept in the user's cache folder, no admin rights). iPhone only: on Android the project's own Crashlytics Gradle plugin uploads the mapping file during the build, and a later upload would either repeat it or, when the plugin's upload is off, never match (the app then carries a blank mapping file id). So on an Android build the step downloads and uploads nothing, says so in one line and succeeds; it can stay in a workflow for either platform. Needs only the Firebase app id (FIREBASE_APP_ID, the same variable firebase-app-distribution-deploy reads), checked on both platforms; the tool takes no credential. A build with nothing to upload (no dSYMs, an app without Crashlytics) is told in one line and the step succeeds. Skipped in local mode.
+
+**Agent Notes:** Place after the step that builds the app: xcode-archive on iPhone (the dSYM zip CIBUILD_DSYM_PATH, else CIBUILD_XCARCHIVE_PATH/dSYMs); symbols_path names another dSYM folder or zip. On an Android build it prints "On Android, the project's Crashlytics Gradle plugin uploads the mapping file during the build, so this step has nothing to do.", sets CIBUILD_CRASHLYTICS_SYMBOLS to none and succeeds, whatever the app id's platform and whether a mapping file exists. An empty or malformed FIREBASE_APP_ID fails on both platforms; an Android app id after an iPhone build fails. An app without FirebaseCrashlytics in it gets one line and a success. Any refusal fails the step with the tool's own words. After the upload it prints one line, "▸ INVARN_CRASHLYTICS_SYMBOLS_UPLOAD:" followed by a JSON object: status "uploaded", platform (iphone), kind (dsyms), app_id, file.
+
+**Requires:** commands: `curl`, `node`
+
+**Inputs:**
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| app_id_var | no | `FIREBASE_APP_ID` | Variable holding the Firebase app id (1:<project number>:ios:<hex>); on an iPhone build it must be the iOS app's |
+| symbols_path | no | - | The dSYMs to upload, a folder or zip. Default: $CIBUILD_DSYM_PATH, else the archive's dSYMs folder |
+
+**Outputs:** `CIBUILD_CRASHLYTICS_SYMBOLS`
+
+**Example:**
+```yaml
+- crashlytics-symbols-upload@1.0.0: {}
 ```
 
 ---
@@ -433,6 +462,33 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
       target_path: "$HOME/certs/distribution.p12"
       var_name: DISTRIBUTION_P12
       content: "$DISTRIBUTION_P12"
+```
+
+---
+### firebase-app-distribution-deploy@1.0.0
+**Platform:** All
+
+> Sends the built app to testers through Firebase App Distribution, for Android (APK or app bundle) and iOS (ipa) alike: uploads the file to the Firebase app, waits until the service has processed it, sets the release notes when there are any, and hands the release to the tester groups when there are any. Calls the Firebase App Distribution REST API v1 itself with bash, curl and node: no Firebase command line tool and nothing installed. Needs the Firebase app id (FIREBASE_APP_ID) and a service account key (FIREBASE_SERVICE_ACCOUNT_JSON, a secret); both are checked before anything is uploaded. Release notes over 16384 characters are refused before the upload. Skipped in local mode.
+
+**Agent Notes:** Place after the step that makes the app file: gradle-build on Android (CIBUILD_APK_PATH, else CIBUILD_AAB_PATH), xcode-archive with an ad hoc or development export on iOS (CIBUILD_IPA_PATH). The app id's platform (…:android:… or …:ios:…) decides which file is taken; app_path names another. An app bundle needs the Firebase project linked to Google Play; the step asks first and says so in plain words. Tester groups (FIREBASE_TESTER_GROUPS) are group aliases from the console's Testers & Groups page, separated by commas, spaces or lines; with none the release is uploaded and handed to no one, and the log says so. Release notes: the text in FIREBASE_RELEASE_NOTES, else the file at release_notes_path, else none; a missing notes file is no notes. Nothing is made from commits. Any refusal fails the step with the service's own words. After the upload it prints one line, "▸ INVARN_FIREBASE_APP_DISTRIBUTION_UPLOAD:" followed by a JSON object: status "uploaded", app_id, release_id, version, build_version, result (created, updated or unmodified), console_url, testing_url and groups (the groups it was handed to; empty when none). The line is printed also when the notes or groups are refused after the upload. The key and the access token never reach the log, a command line or a file outside the step's private folder, which is removed on every exit.
+
+**Requires:** commands: `curl`, `node`
+
+**Inputs:**
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| app_id_var | no | `FIREBASE_APP_ID` | Variable holding the Firebase app id (1:<project number>:android:<hex> or 1:<project number>:ios:<hex>) |
+| service_account_json_var | no | `FIREBASE_SERVICE_ACCOUNT_JSON` | Secret holding the service account key JSON; its account needs the Firebase App Distribution Admin role |
+| groups_var | no | `FIREBASE_TESTER_GROUPS` | Variable holding the tester group aliases, separated by commas, spaces or lines. Empty: the release is uploaded and handed to no one |
+| release_notes_var | no | `FIREBASE_RELEASE_NOTES` | Variable holding the release notes text (at most 16384 characters). Empty: the file at release_notes_path, else no notes |
+| release_notes_path | no | - | A file of release notes, read when the notes variable is empty. A missing file means no notes |
+| app_path | no | - | The app file to upload. Default: $CIBUILD_IPA_PATH for an iOS app; $CIBUILD_APK_PATH, else $CIBUILD_AAB_PATH, for an Android app |
+
+**Outputs:** `CIBUILD_FIREBASE_RELEASE_ID`, `CIBUILD_FIREBASE_RELEASE_URL`, `CIBUILD_FIREBASE_TESTING_URL`
+
+**Example:**
+```yaml
+- firebase-app-distribution-deploy@1.0.0: {}
 ```
 
 ---
@@ -570,33 +626,36 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### github-release@1.0.0
+### github-release@1.1.0
 **Platform:** All
 
-> Creates a GitHub release with optional artifact attachments using the gh CLI. Supports draft, pre-release, and auto-generated release notes.
+> Creates a GitHub release with optional artifact attachments. Supports draft and pre-release, a title, notes from body or a changelog file, and files to attach. When the tag already has a published release the step stops, naming it. Since 1.1.0 it calls the code host's REST API itself (curl and node): no command line tool for the code host, nothing installed, the same on a Mac and on Linux. With files to attach, the release is made as a draft and published once every file is attached; a refused file removes it again. Since 1.1.0 the tag is put on the commit the build checked out (git-clone's GIT_CLONE_COMMIT_HASH, else the checkout's HEAD), not on the default branch's head. A tag that already exists on that commit (a build started by pushing the tag) is used as it is; one on another commit stops the step before anything is published. Since 1.1.0 no notes means no notes: with no body (absent or empty) and no changelog_path the release is published with an empty body, and the code host is not asked to generate notes. 1.0.0 asked for generated notes then; generate_notes true asks for them again.
 
-**Agent Notes:** Use after generate-changelog or at the end of a release workflow. Requires GITHUB_TOKEN environment variable or api_token input. Skipped in local mode.
+**Agent Notes:** Use after generate-changelog or at the end of a release workflow. Requires GITHUB_TOKEN environment variable or api_token input; the token is read when the step runs and never printed. Skipped in local mode.
 
-**Requires:** commands: `gh` | steps: `git-clone`
+**Versions:** base 1.0.0, then 1.1.0
+
+**Requires:** commands: `curl`, `node` | steps: `git-clone`
 
 **Inputs:**
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| repository_url | no | - | GitHub repository (owner/repo). Auto-detected if not set. |
+| repository_url | no | - | GitHub repository (owner/repo, or its address). Read from the checkout's origin remote if not set. |
 | tag | yes | - | Release tag name |
 | name | no | - | Release title (defaults to tag) |
-| body | no | - | Release body / notes |
+| body | no | - | Release body / notes, sent as written ($NAME or ${NAME} alone is read when the step runs). Empty or absent: no notes |
 | changelog_path | no | - | Path to changelog file to use as body (alternative to body) |
 | draft | no | `false` | Create as draft release (true/false) |
 | pre_release | no | `false` | Mark as pre-release (true/false) |
-| files_to_upload | no | - | File paths to attach as release assets (newline-separated) |
-| api_token | no | `$GITHUB_TOKEN` | GitHub API token |
+| files_to_upload | no | - | File paths to attach as release assets (newline-separated; $VARIABLES are read when the step runs; a file that is not there is named and left out) |
+| api_token | no | `$GITHUB_TOKEN` | GitHub API token, or the variable that holds it ($NAME), read when the step runs |
+| generate_notes | no | `false` | Ask the code host to generate notes from commits when there is no body and no changelog_path (true/false) |
 
 **Outputs:** `CIBUILD_RELEASE_URL`
 
 **Example:**
 ```yaml
-- github-release@1.0.0:
+- github-release@1.1.0:
     inputs:
       tag: "v1.0.0"
       name: "Release 1.0.0"
@@ -629,6 +688,32 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
         echo "Hello from CI"
         npm install
         npm test
+```
+
+---
+### sentry-symbols-upload@1.0.0
+**Platform:** All
+
+> Uploads the crash symbols the build already made to Sentry, so crash reports show readable stack traces: the R8 / ProGuard mapping file of an Android build, or the dSYMs of an iPhone archive. Runs Sentry's own command line tool (sentry 4.8.0), pinned by version and by the sha256 Sentry's release registry lists for each machine's file, downloaded from downloads.sentry-cdn.com into the user's cache folder, no admin rights. Needs a Sentry auth token (SENTRY_AUTH_TOKEN, a secret), the organization slug (SENTRY_ORG) and the project slug (SENTRY_PROJECT); SENTRY_URL names a self-hosted server. All are checked before anything is downloaded. A build that made no symbols (no minification on Android, no dSYMs on iPhone) is told in one line and the step succeeds. Skipped in local mode.
+
+**Agent Notes:** Place after the step that builds the app: gradle-build on Android (the mapping file it keeps, CIBUILD_MAPPING_PATH), xcode-archive on iPhone (the dSYM zip CIBUILD_DSYM_PATH, else CIBUILD_XCARCHIVE_PATH/dSYMs). The platform is taken from what the build steps handed on; symbols_path names another mapping file, dSYM folder or zip. Android: the mapping is uploaded under the ProGuard UUID the app carries (io.sentry.ProguardUuids in assets/sentry-debug-meta.properties, written by Sentry's Gradle plugin), read from the built APK or app bundle; when the app carries none, under the UUID of the mapping's content, and the log says so. iPhone: the dSYMs are uploaded and the step waits up to 300 seconds for Sentry to process them. Any refusal fails the step with Sentry's own words: a token Sentry does not take, a token without permission, an unknown organization or project, a file Sentry cannot use. After the upload it prints one line, "▸ INVARN_SENTRY_SYMBOLS_UPLOAD:" followed by a JSON object: status "uploaded", platform (android or iphone), kind (mapping or dsyms), org, project, file, and uuids when the app carried them. The token reaches the tool in its environment only, never a command line, a file or the log.
+
+**Requires:** commands: `curl`, `node`
+
+**Inputs:**
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| auth_token_var | no | `SENTRY_AUTH_TOKEN` | Secret holding the Sentry auth token (an organization token, scope org:ci) |
+| org_var | no | `SENTRY_ORG` | Variable holding the Sentry organization slug |
+| project_var | no | `SENTRY_PROJECT` | Variable holding the Sentry project slug |
+| url_var | no | `SENTRY_URL` | Variable holding the address of a self-hosted Sentry server. Empty: sentry.io |
+| symbols_path | no | - | The symbols to upload. Default: $CIBUILD_MAPPING_PATH on Android; $CIBUILD_DSYM_PATH, else the archive's dSYMs folder, on iPhone |
+
+**Outputs:** `CIBUILD_SENTRY_SYMBOLS`
+
+**Example:**
+```yaml
+- sentry-symbols-upload@1.0.0: {}
 ```
 
 ---
@@ -666,6 +751,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 > Uploads an IPA to App Store Connect or TestFlight using fastlane deliver. Requires Apple API key credentials for authentication. Never prompts and never waits for Apple's processing. After a successful upload it prints one result line with the version, build number, bundle id and the app's App Store Connect id. Automatically skipped when running in local mode.
 
 **Agent Notes:** Uploads IPA to App Store Connect / TestFlight using fastlane deliver. Requires Apple API key credentials (APPLE_API_KEY_ID, APPLE_API_ISSUER_ID, APPLE_API_KEY_PATH as secrets). Use after xcode-archive. Skipped automatically in local mode since App Store uploads are not meaningful outside CI. The upload is non-interactive (--force, nothing on stdin) and does not wait for processing unless submit_for_review is yes. When submit_for_review is no (TestFlight only) it passes --run_precheck_before_submit false and --skip_app_version_update true, unless options sets either flag. After a successful upload the log carries one line `▸ INVARN_APP_STORE_UPLOAD:{"status":"uploaded","version":"…","build_number":"…","bundle_id":"…","app_id":"…"}`; version and build number are read from the ipa's main app, and app_id is the app_id input or $APP_STORE_APP_ID, else looked up once by bundle id with the same API key (its TestFlight page is https://appstoreconnect.apple.com/apps/<app_id>/testflight). Any field that cannot be read is left out; a failed lookup never fails the step. A failed upload prints no such line and fails the step with fastlane's reason in the log.
+
+**Versions:** base 1.1.0
 
 **Requires:** commands: `fastlane` | steps: `xcode-archive`
 
@@ -730,6 +817,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 > Installs Apple code signing certificates (.p12) and provisioning profiles into a macOS keychain for Xcode builds. Each certificate and profile may be given as base64 contents, as a plain local path, as a file:// path or as a link; several are allowed. By default the step creates its own temporary keychain and adds it to the keychain search list without making it the default keychain.
 
 **Agent Notes:** Use before xcode-archive or any step that requires code signing. Maps from Bitrise certificate-and-profile-installer step. Base64 contents are written into the script and decoded on the machine: no download and no file step. Certificates are installed base64 ones first, then certificate_url ones, and certificate_passphrase is matched to them in that order. provisioning_profiles_base64 takes one profile per line. An input that is left out is read from the variable its description names when the pipeline has it, and is otherwise empty; nothing is installed when nothing is given. Provisioning profiles are installed by UUID to ~/Library/MobileDevice/Provisioning Profiles/ and ~/Library/Developer/Xcode/UserData/Provisioning Profiles/, where ~ is the user's real home ($CIBUILD_USER_HOME when set, which xcodebuild reads even when $HOME is a scratch folder), and also under $HOME when that differs. The keychain used is exported as CIBUILD_KEYCHAIN_PATH.
+
+**Versions:** base 1.1.0
 
 **Requires:** commands: `security`
 
@@ -846,6 +935,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 > Sets the build number the archive gets, from one of two sources: the next number after the highest one already uploaded to App Store Connect for the app's current version (the version name ios-version-name set, when it ran before), or a number it is given. Off by default. No project file is edited and the marketing version is never changed: the number is handed to xcode-archive, which passes it to Xcode as the CURRENT_PROJECT_VERSION build setting, so projects with a generated Info.plist get it too.
 
 **Agent Notes:** Place before xcode-archive, and after ios-version-name when that is used. Nothing happens unless source is set: source off (default) leaves the project's own build number. source app-store-connect reads the app target's bundle id and version from the project's build settings (project_path, scheme, configuration; a version written plainly in the Info.plist wins over MARKETING_VERSION). When ios-version-name ran before it and set a version name (CIBUILD_ARCHIVE_VERSION_NAME), that name is the version instead, since it is the one the ipa carries; the log says which version was numbered for and where it came from (this holds for every pinned version). It asks App Store Connect with the API key app-store-deploy uses (APPLE_API_KEY_ID, APPLE_API_ISSUER_ID, APPLE_API_KEY_PATH) for every build uploaded for that version, and uses the next number after the highest (1 when none; a dotted number goes up in its last part). Any failed lookup stops the step with a plain message and never guesses. It is not asked in local mode. source given uses build_number as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). An Info.plist that writes CFBundleVersion as a plain number rather than $(CURRENT_PROJECT_VERSION) keeps that number.
+
+**Versions:** base 1.1.0
 
 **Requires:** commands: `xcodebuild` | steps: `git-clone`
 
@@ -1095,6 +1186,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 **Agent Notes:** Full archive+export flow. Use after git-clone and dependency installation steps (cocoapods-install, spm-resolve, etc.). For App Store distribution, set distribution_method to app-store. The step auto-generates ExportOptions.plist unless export_options_plist_content is provided explicitly. Follow with app-store-deploy for App Store / TestFlight uploads, or ota-install for ad-hoc OTA distribution. To sign with a certificate and profiles instead of an API key (the only route for an enterprise account), run certificate-installer first and set automatic_code_signing to installed-files: every app and app extension target is signed manually with the profile named for its bundle id in provisioning_profiles, whatever signing style the project itself uses, and Swift package and other non-app targets are handed no profile. An app target with no profile line stops the step naming the target. team_id, provisioning_profiles and distribution_method are read from IOS_SIGNING_TEAM_ID, IOS_SIGNING_PROFILE_LINES and IOS_SIGNING_EXPORT_KIND when left out. automatic_code_signing apple-id is refused. A build number set by an earlier ios-build-number step (CIBUILD_ARCHIVE_BUILD_NUMBER) is handed to Xcode as the CURRENT_PROJECT_VERSION build setting; no project file is edited. Without one the project's own build number stands. A version name set by an earlier ios-version-name step (CIBUILD_ARCHIVE_VERSION_NAME) is handed to Xcode as the MARKETING_VERSION build setting the same way, and written into the main app's Info.plist (and its app extensions that hold a version) inside the xcarchive when the archived app gives another version, as an Info.plist that writes its version as plain text does; the export signs it again and the project is not edited. Without one the project's own version stands. An install export (enterprise, ad-hoc / release-testing, development / debugging) adds the URL scheme invarn-<bundle id> to the main app's Info.plist inside the xcarchive before the export signs it, so an install page can open the installed app; the project is not edited, the app's own URL types are kept, and nothing is added when the app already has a scheme that names it. App Store / TestFlight exports never get it.
 
+**Versions:** base 1.1.0
+
 **Requires:** commands: `xcodebuild` | steps: `git-clone`
 
 **Inputs:**
@@ -1210,6 +1303,32 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
+### xcode-project-generate@1.0.0
+**Platform:** iOS
+
+> Generates the Xcode project when the project uses a project generator: XcodeGen (project.yml) or Tuist (Project.swift, Workspace.swift, Tuist.swift or a Tuist/ folder). Does nothing, with one line, when the project has neither. When both are present, Tuist is used and the log says so. The step brings its own pinned tools: XcodeGen 2.49.1 and Tuist 4.220.1, downloaded from each tool's release page, checked against the sha256 pinned in the step, unpacked under the user's cache folder (no admin rights) and reused by later builds on the same machine. A version the project pins for itself (mise, .tool-versions, Mintfile, .tuist-version) is named in the log and not used. Tuist runs `tuist install` then `tuist generate --no-open --cache-profile none`, with no Tuist token in its environment: no sign-in, no account, no binary cache.
+
+**Agent Notes:** Plumbing for iPhone workflows: place it first, before cocoapods-install, cache-pull and any xcode step, and pass the same project_path the xcode steps use ($PROJECT_PATH); its folder is where project.yml or the Tuist manifest is looked for. Safe in every iPhone workflow: a project with no generator file gets "nothing to generate" and a success. Use generator: xcodegen to choose XcodeGen when a project has both.
+
+**Requires:** commands: `curl`, `shasum`, `unzip`
+
+**Inputs:**
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| project_path | no | - | A .xcodeproj/.xcworkspace whose folder holds project.yml or the Tuist manifest (it need not exist yet). For an app in a subfolder. |
+| source_root_path | no | - | The folder that holds project.yml or the Tuist manifest. Wins over project_path. |
+| generator | no | `auto` | auto (Tuist when a Tuist manifest is there, else XcodeGen when project.yml is there, else nothing), xcodegen, or tuist |
+
+**Outputs:** `CIBUILD_GENERATED_PROJECT_PATH`
+
+**Example:**
+```yaml
+- xcode-project-generate@1.0.0:
+    inputs:
+      project_path: $PROJECT_PATH
+```
+
+---
 ### xcode-test@1.0.0
 **Platform:** iOS
 
@@ -1308,6 +1427,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 **Agent Notes:** Alternative to gradle-build that accepts higher-level inputs (variant, module, build_type) instead of direct gradle_task. Same executor as gradle-build under the hood. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
+**Versions:** base 1.1.0
+
 **Requires:** steps: `git-clone`, `set-java-version`
 
 **Inputs:**
@@ -1371,6 +1492,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 > Sets the version code the Android build gets, from one of two sources: the next code after the highest one already uploaded to Google Play for the package, or a number it is given. Off by default. A Google Play code never undoes a higher one the project sets itself: the build gets the higher of the two, and the log says which won. No project file is edited and the version name is never changed: the code is handed to gradle-build, which passes it to the Android Gradle plugin through an init script outside the checkout.
 
 **Agent Notes:** Place before gradle-build. Nothing happens unless source is set: source off (default) leaves the project's own version code. source google-play signs in to the Google Play Developer API with the service account key google-play-deploy uses (GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, or service_account_json_var / service_account_json_key_path; with no key, a fresh access token from the URL in GOOGLE_PLAY_ACCESS_TOKEN_URL, else the one in GOOGLE_PLAY_ACCESS_TOKEN), opens an edit for package_name, reads every bundle, APK and track release in it, deletes the edit again (nothing is changed on Google Play) and uses the next code after the highest (1 when none), or the project's own version code for the variant when that is higher (gradle-build compares them and logs one line naming which won; this holds for every pinned version). Any failed lookup stops the step with a plain reason, Google's own words added when it gave some; it never guesses. It is not asked in local mode. source given uses version_code as it is (default $CIBUILD_BUILD_NUMBER, the build's own number). A version code is a whole number from 1 to 2100000000. gradle-build sets it on every output of every application variant.
+
+**Versions:** base 1.2.0
 
 **Requires:** steps: `git-clone`
 
@@ -1532,12 +1655,14 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 ```
 
 ---
-### detekt@1.0.0
+### detekt@1.1.0
 **Platform:** Android
 
-> Runs detekt Kotlin static analysis via the Gradle detekt task. Supports module-level and project-level analysis with additional Gradle arguments.
+> Runs detekt Kotlin static analysis via the Gradle detekt task. Supports module-level and project-level analysis with additional Gradle arguments. Since 1.1.0 it says how many issues Detekt found: one line per module and one total line, read from the reports Detekt writes under each module's build/reports/detekt/ (detekt.xml, else detekt.sarif). Issues in the project's baseline are not in the reports and are not counted. The count is printed when the run breaks too, and the step still ends with Gradle's own result. The total is published as CIBUILD_DETEKT_ISSUE_COUNT. When Detekt wrote no report (reports switched off in the project), a line says the count is not known and the output is not set.
 
 **Agent Notes:** Use after git-clone and set-java-version. Requires the detekt Gradle plugin configured in the project. Maps from Bitrise android-detekt step.
+
+**Versions:** base 1.0.0, then 1.1.0
 
 **Requires:** steps: `git-clone`, `set-java-version`
 
@@ -1549,9 +1674,11 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 | report_path_pattern | no | `*/build/reports/detekt/detekt*.html` | Glob pattern to find report files |
 | arguments | no | - | Additional Gradle arguments |
 
+**Outputs:** `CIBUILD_DETEKT_ISSUE_COUNT`
+
 **Example:**
 ```yaml
-- detekt@1.0.0:
+- detekt@1.1.0:
     inputs:
       project_location: "."
       module: "app"
@@ -1565,6 +1692,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 > Uploads a signed app bundle (AAB) or APK to a Google Play track through the Google Play Developer API, in one edit: upload, the mapping file when the build kept one, the track's release, commit. Needs only bash, curl and node. Requires a Google Play service account key as a secret, or a short-lived access token for the Google Play Developer API. Skipped in local mode.
 
 **Agent Notes:** Place after gradle-build (build_type aab for a bundle). Signs in with the service account key in GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (or service_account_json_var / service_account_json_key_path); with no key it uses a short-lived access token, so no key has to exist: a fresh one from the URL in GOOGLE_PLAY_ACCESS_TOKEN_URL (access_token_url_var, asked right before the upload with the bearer in GOOGLE_PLAY_ACCESS_TOKEN_URL_AUTH), else the one in GOOGLE_PLAY_ACCESS_TOKEN (access_token_var). Opens an edit for package_name, uploads the bundle or APK (CIBUILD_AAB_PATH / CIBUILD_APK_PATH, or app_path), uploads CIBUILD_MAPPING_PATH for the version code when present, sets the release on track (default alpha; use internal for internal testing) and commits. Any refusal fails the step with Google's own words and deletes the edit, so nothing is half-published. After a successful upload it prints one line: "▸ INVARN_GOOGLE_PLAY_UPLOAD:" followed by a JSON object with status "uploaded" and, when known, package, version, version_code (the code Google answered) and track. dry_run validates the edit and deletes it instead of committing. The key and the access token never reach the log. Skipped in local mode.
+
+**Versions:** base 1.2.0
 
 **Requires:** commands: `curl`, `node` | steps: `gradle-build`
 
@@ -1607,6 +1736,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 > Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
 
 **Agent Notes:** Builds Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after build. Use set-java-version before this step. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
+
+**Versions:** base 1.1.0
 
 **Requires:** steps: `git-clone`, `set-java-version`
 
@@ -1685,6 +1816,8 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 > Signs APK or AAB files using apksigner or jarsigner with zipalign. Supports keystore from URL or local file path. Auto-detects signing tool if not specified. Since 1.1.0 the keystore can be handed as base64 (keystore_base64), and each left-out keystore input is read from the ANDROID_SIGNING_ variable gradle-build reads. zipalign and apksigner are found under $ANDROID_HOME/build-tools when they are not on PATH. An app bundle is always signed with jarsigner. The artifacts keep the signed file only, and CIBUILD_APK_PATH / CIBUILD_AAB_PATH name it. Passwords reach the signer through the environment, never on a command line.
 
 **Agent Notes:** Use after gradle-build to sign the generated APK/AAB when the build itself is not signed (gradle-build 1.1.0 can sign through Gradle instead). Hand a keystore as keystore_base64 or keystore_url, with keystore_password and keystore_alias; left out, they are read from ANDROID_SIGNING_KEYSTORE_BASE64, ANDROID_SIGNING_KEYSTORE_PASSWORD and ANDROID_SIGNING_KEY_ALIAS, then from KEYSTORE_URL, KEYSTORE_PASSWORD and KEYSTORE_ALIAS. By default it signs the APK and the bundle the build exported. A step that finds nothing to sign fails.
+
+**Versions:** base 1.1.0
 
 **Requires:** commands: `zipalign` | steps: `gradle-build`
 
