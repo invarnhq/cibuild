@@ -274,11 +274,21 @@ All `xcode-*` steps that accept a `destination` input (`xcodebuild`, `xcode-test
 
 When set, cibuild shells out to `xcrun simctl list devices available --json` and selects:
 - The highest installed iOS runtime, and
-- The newest available iPhone in that runtime (ties prefer `Pro Max` → `Pro` → plain).
+- The newest standard iPhone in that runtime: the highest model number, and at that number the plain model (`iPhone 18`) over every variant (`Pro Max`, `Pro`, `Plus`, `Air`, `e`, `mini`). With no plain model at the highest number, the newest plain model below it; with no plain model at all, the highest number, shortest name first. Names without a model number (`iPhone SE (3rd generation)`) come last.
 
-It then constructs the canonical destination string `platform=iOS Simulator,OS=<version>,name=<iPhone N>` and passes it to `xcodebuild`, whose own log line (`Command line invocation: ...`) shows the device that ran. When no iPhone simulator is installed, the step fails: `Failed to resolve destination: auto — no iPhone simulator runtimes are installed. Install one via Xcode → Settings → Platforms.` Literal destination strings (e.g. `platform=iOS Simulator,OS=27.0,name=iPhone 18 Pro`) pass through unchanged.
+It then constructs the canonical destination string `platform=iOS Simulator,OS=<version>,name=<iPhone N>` and passes it to `xcodebuild`, whose own log line (`Command line invocation: ...`) shows the device that ran. When no iPhone simulator is installed, the step fails: `Failed to resolve destination: auto — no iPhone simulator runtimes are installed. Install one via Xcode → Settings → Platforms.` Literal destination strings (e.g. `platform=iOS Simulator,OS=27.0,name=iPhone 18 Pro`) pass through unchanged in the build steps.
 
 The two steps that run tests on a simulator, `xcode-test` and `xcode-test-without-building`, default to `auto`: with no `destination` (or a blank one) they resolve it as above. They used to default to a fixed device (`iPhone 14`, `iPhone 15`), which stopped the build with "Unable to find a device matching the provided destination specifier" once the machine's simulators had moved on. The build steps keep their generic defaults (`generic/platform=iOS`, `generic/platform=iOS Simulator`), which name no device.
+
+In the two test steps, a written destination that names an iPhone or iPad simulator (`platform=iOS Simulator` with `name=` and/or `OS=`, no `id=`) the machine does not have runs on the nearest one it has:
+
+1. The kind of device is kept: an iPhone stays an iPhone, an iPad an iPad (no name: iPhone).
+2. Nothing changes when the machine has it: the name on the iOS written; with `OS=latest`, on the newest iOS; with no OS written, on any iOS; with no name, the iOS written.
+3. iOS: the version written when the machine has it, else the nearest higher one, else the nearest lower one. No OS or `OS=latest`: the newest.
+4. Device, on that iOS: the same name when it is there; else the same variant (iPhone: plain, `Pro`, `Pro Max`, `Plus`, `e`, ...) at the nearest model number, the newer one at an equal distance (iPad: the same line, `Pro`, `Air`, `mini` or plain, and the same screen size, the newest of them); else the default device as for `auto` (for an iPad, the newest plain iPad).
+5. The rest of the destination is kept; `name=` and `OS=` take the new values.
+
+The step then prints one line before the tests start, for example: `The pipeline asks for iPhone 14 on iOS 18.2. This machine doesn't have it, so the tests run on iPhone 17 on iOS 26.4.` With `INVARN_RUNNER=1` it also prints `▸ INVARN_SIMULATOR_STAND_IN:{"asked":{"name":"iPhone 14","os":"18.2"},"used":{"name":"iPhone 17","os":"26.4"}}` (`asked.name`/`asked.os` are null when not written). A machine with no simulator of that kind stops the step with one sentence. When the machine's list of simulators cannot be read, or the destination came from outside the pipeline file, the destination is passed through as written. `generic/...`, `id=...`, real devices and macOS, tvOS, watchOS and visionOS destinations are always passed through.
 
 ```yaml
 - xcode-test@1.0.0:
@@ -1334,9 +1344,9 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### xcode-test@1.0.0
 **Platform:** iOS
 
-> Runs xcodebuild test to execute unit tests and UI tests for an Xcode project or workspace. Supports test plans, code coverage collection, and custom simulator destinations.
+> Runs xcodebuild test to execute unit tests and UI tests for an Xcode project or workspace. Supports test plans, code coverage collection, and custom simulator destinations. Tests always run on one simulator (parallel testing off): Xcode's parallel simulator clones can use up a build machine's memory.
 
-**Agent Notes:** Use for running unit and UI tests. Runs xcodebuild test. Leave destination out (or write auto) to run on the newest iPhone simulator installed on the machine; write a destination only to pin a device that is known to exist. Place after git-clone and any dependency-installation steps. This step does not produce build artifacts; use xcodebuild or xcode-archive for that purpose.
+**Agent Notes:** Use for running unit and UI tests. Runs xcodebuild test. Leave destination out (or write auto) to run on the newest standard iPhone simulator on the newest iOS installed on the machine. A written simulator the machine does not have runs on the nearest one it has, and the step says so. Place after git-clone and any dependency-installation steps. This step does not produce build artifacts; use xcodebuild or xcode-archive for that purpose.
 
 **Requires:** commands: `xcodebuild` | steps: `git-clone`
 
@@ -1345,7 +1355,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 |------|----------|---------|-------------|
 | project_path | yes | - | Path to the .xcodeproj or .xcworkspace file |
 | scheme | yes | - | Xcode scheme whose tests should run |
-| destination | no | `auto` | Xcodebuild destination for the test run. auto (the default) runs on the newest iPhone in the newest iOS simulator runtime installed, and fails when none is installed. A written destination is passed to xcodebuild as is. |
+| destination | no | `auto` | Xcodebuild destination for the test run. auto (the default) runs on the newest standard iPhone (the plain model, not Pro, Pro Max, Plus, Air or e) on the newest iOS installed, and fails when none is installed. A written iPhone or iPad simulator the machine has runs as written; one it does not have runs on the nearest one it has (same kind of device, the nearest iOS), and the step says so in one line before the tests start. Other destinations (generic/..., id=..., a device, other platforms) are passed to xcodebuild as is. |
 | test_plan | no | - | Name of the Xcode test plan to execute |
 | is_code_coverage_enabled | no | `false` | Whether to collect code coverage data during the test run |
 
@@ -1363,7 +1373,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### xcode-test-without-building@1.0.0
 **Platform:** iOS
 
-> Runs xcodebuild test-without-building to execute pre-compiled tests from an .xctestrun file. Use after xcode-build-for-test to split build and test phases, enabling parallel test execution or testing on real devices.
+> Runs xcodebuild test-without-building to execute pre-compiled tests from an .xctestrun file. Use after xcode-build-for-test to split build and test phases, or to test on real devices. Tests always run on one simulator (parallel testing off): Xcode's parallel simulator clones can use up a build machine's memory.
 
 **Agent Notes:** Use after xcode-build-for-test. Requires the .xctestrun file path (auto-populated from CIBUILD_XCTESTRUN_FILE_PATH). Supports test filtering via only_testing/skip_testing and test repetition modes.
 
@@ -1373,12 +1383,12 @@ Each heading gives a step's current version. A step has one implementation: nami
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | xctestrun | no | `$CIBUILD_XCTESTRUN_FILE_PATH` | Path to .xctestrun file (defaults to $CIBUILD_XCTESTRUN_FILE_PATH) |
-| destination | no | `auto` | Xcodebuild destination for the test run. auto (the default) runs on the newest iPhone in the newest iOS simulator runtime installed, and fails when none is installed. A written destination is passed to xcodebuild as is. |
+| destination | no | `auto` | Xcodebuild destination for the test run. auto (the default) runs on the newest standard iPhone (the plain model, not Pro, Pro Max, Plus, Air or e) on the newest iOS installed, and fails when none is installed. A written iPhone or iPad simulator the machine has runs as written; one it does not have runs on the nearest one it has (same kind of device, the nearest iOS), and the step says so in one line before the tests start. Other destinations (generic/..., id=..., a device, other platforms) are passed to xcodebuild as is. |
 | only_testing | no | - | Test identifiers to run (newline-separated) |
 | skip_testing | no | - | Test identifiers to skip (newline-separated) |
 | test_repetition_mode | no | `none` | Repeat mode: none | until_failure | retry_on_failure | up_until_maximum_repetitions |
 | maximum_test_repetitions | no | `3` | Max repetitions when using a test repetition mode |
-| xcodebuild_options | no | - | Additional xcodebuild flags |
+| xcodebuild_options | no | - | Additional xcodebuild flags. Flags that turn on or size parallel testing (-parallel-testing-enabled, -parallel-testing-worker-count, -maximum-parallel-testing-workers) are left out: tests run on one simulator. |
 
 **Outputs:** `CIBUILD_XCRESULT_PATH`
 
