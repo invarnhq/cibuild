@@ -237,6 +237,18 @@ meta:
 | `platform` | `ios` \| `android` \| `kmm` \| `other` | Explicit app-platform declaration. Drives the `cachedBuild` cache technology selection. |
 | `cachedBuild` | boolean | When `true`, cibuild auto-injects a `cache-pull@1.0.0` as the first step and a `cache-push@1.0.0` as the last step. Any manually written `cache-pull`/`cache-push` steps are stripped. The cache `technology` is picked from `platform`: `ios → ios`, `android → gradle`, `kmm → kmm`. |
 
+Two optional fields sit directly under `meta`, beside the `cibuild.io` block:
+
+```yaml
+meta:
+  generator: cibuild
+  generator_version: "3.6.4"
+  cibuild.io:
+    stack: macos-xcode-26.4
+```
+
+They name the program that wrote the file and its version. cibuild adds them when it creates, imports or edits a pipeline file, and leaves a `generator` that names another program as it is. An import that cannot insert them without rewriting the file copies it unchanged and says so. Nothing requires them: a file without them works the same.
+
 ### Auto-injected caching via `cachedBuild`
 
 The simplest way to add caching to a workflow — no need to add `cache-pull`/`cache-push` steps manually:
