@@ -215,6 +215,23 @@ When composing a workflow, follow this general ordering:
 | `{{getenv "VAR"}}` | `{{getenv "SCHEME"}}` | Template function |
 | `{{checksum "path"}}` | `{{checksum "Gemfile.lock"}}` | Content-based hash for cache keys |
 
+**Filled in by cibuild:** the forms in the table, wherever they stand in an input (also in single quotes, in a heredoc or
+after a backslash). A name after `$` is capital letters, digits and `_`, not starting with a digit.
+
+**Must have a value before a build:** `ci run` and `ci validate` report each `$VAR` and `${VAR}` that has no value, and
+also each plain `${name}`: braces around nothing but letters, digits and `_`, in any case. cibuild does not fill in a
+`${name}` with a small letter in it. The shell reads it from the build's environment, so a missing one is reported
+instead of running the step with nothing in its place. That includes `${1}` and a name in small letters the script sets
+itself: write those without braces (`$1`, `$name`). A name in capitals the script sets itself is not reported.
+
+**Left to the shell:** everything else that starts with `$` stays as written and is never reported, whether or not the
+variable has a value: `${VAR:-default}`, `${VAR:=default}`, `${VAR:+other}`, `${VAR:?message}`, `${VAR#prefix}`,
+`${VAR%suffix}`, `${VAR/a/b}`, `${VAR:0:3}`, `${VAR^^}`, `${#VAR}`, `${!VAR}`, `${VAR[@]}`, `$name`, `$1`, `$(command)`
+and `$((sum))`, with names in either case. A `$VAR` or a plain `${name}` inside such a form is still reported
+(`${b:-$NAME}` asks for `NAME`). The shell sees the variables the script sets, the ones earlier steps hand on and the
+environment of the build. It does not see a variable that only the pipeline file's `envs` set, so `${SCHEME:-default}`
+gives `default` there: to use a shell form on one, assign it first (`scheme="$SCHEME"`, then `${scheme:-default}`).
+
 ## 4.1 Pipeline Metadata (`meta`)
 
 Pipelines may declare infrastructure and platform hints under a top-level `meta:` block, keyed by `cibuild.io`:
