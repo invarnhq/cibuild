@@ -1381,9 +1381,9 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### xcode-test@1.0.0
 **Platform:** iOS
 
-> Runs xcodebuild test to execute unit tests and UI tests for an Xcode project or workspace. Supports test plans, code coverage collection, and custom simulator destinations. Tests always run on one simulator (parallel testing off): Xcode's parallel simulator clones can run out of memory. Before the tests start, the step starts the simulator they run on and waits until it is ready, so the first tests do not run on a simulator still starting; if that fails or takes over 10 minutes, the step says so and runs the tests anyway.
+> Runs xcodebuild test to execute unit tests and UI tests for an Xcode project or workspace. Supports test plans, code coverage collection, and custom simulator destinations. Tests always run on one simulator (parallel testing off): Xcode's parallel simulator clones can run out of memory. Before the tests start, the step starts the simulator they run on and waits until it is ready, so the first tests do not run on a simulator still starting; if that fails or takes over 10 minutes, the step says so and runs the tests anyway. When the tests fail, Xcode's full test results (screenshots, screen tree, logs) are kept as one zip, <name>-test-results.xcresult.zip; unzip it and open it in Xcode. A passing build keeps nothing extra.
 
-**Agent Notes:** Use for running unit and UI tests. Runs xcodebuild test. Leave destination out (or write auto) to run on the newest standard iPhone simulator on the newest iOS installed. A written simulator that isn't installed runs on the nearest installed one, and the step says so. Place after git-clone and any dependency-installation steps. This step does not produce build artifacts; use xcodebuild or xcode-archive for that purpose.
+**Agent Notes:** Use for running unit and UI tests. Runs xcodebuild test. Leave destination out (or write auto) to run on the newest standard iPhone simulator on the newest iOS installed. A written simulator that isn't installed runs on the nearest installed one, and the step says so. Place after git-clone and any dependency-installation steps. This step does not produce build artifacts (only the test results zip when tests fail); use xcodebuild or xcode-archive for that purpose.
 
 **Requires:** commands: `xcodebuild` | steps: `git-clone`
 
@@ -1395,6 +1395,8 @@ Each heading gives a step's current version. A step has one implementation: nami
 | destination | no | `auto` | Xcodebuild destination for the test run. auto (the default) runs on the newest standard iPhone (the plain model, not Pro, Pro Max, Plus, Air or e) on the newest iOS installed, and fails when none is installed. A written iPhone or iPad simulator that is installed runs as written; one that isn't runs on the nearest installed one (same kind of device, the nearest iOS), and the step says so in one line before the tests start. Other destinations (generic/..., id=..., a device, other platforms) are passed to xcodebuild as is. |
 | test_plan | no | - | Name of the Xcode test plan to execute |
 | is_code_coverage_enabled | no | `false` | Whether to collect code coverage data during the test run |
+
+**Outputs:** `CIBUILD_XCRESULT_PATH`
 
 **Example:**
 ```yaml
@@ -1410,7 +1412,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### xcode-test-without-building@1.0.0
 **Platform:** iOS
 
-> Runs xcodebuild test-without-building to execute pre-compiled tests from an .xctestrun file. Use after xcode-build-for-test to split build and test phases, or to test on real devices. Tests always run on one simulator (parallel testing off): Xcode's parallel simulator clones can run out of memory. Before the tests start, the step starts the simulator they run on and waits until it is ready, so the first tests do not run on a simulator still starting; if that fails or takes over 10 minutes, the step says so and runs the tests anyway.
+> Runs xcodebuild test-without-building to execute pre-compiled tests from an .xctestrun file. Use after xcode-build-for-test to split build and test phases, or to test on real devices. Tests always run on one simulator (parallel testing off): Xcode's parallel simulator clones can run out of memory. Before the tests start, the step starts the simulator they run on and waits until it is ready, so the first tests do not run on a simulator still starting; if that fails or takes over 10 minutes, the step says so and runs the tests anyway. When the tests fail, Xcode's full test results (screenshots, screen tree, logs) are kept as one zip, <name>-test-results.xcresult.zip; unzip it and open it in Xcode. A passing build keeps nothing extra.
 
 **Agent Notes:** Use after xcode-build-for-test. Requires the .xctestrun file path (auto-populated from CIBUILD_XCTESTRUN_FILE_PATH). Supports test filtering via only_testing/skip_testing and test repetition modes.
 
