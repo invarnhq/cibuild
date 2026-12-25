@@ -37,6 +37,14 @@ ci run .ci/pipelines/cibuild.yml -w <workflow-name>
 
 `ci init --create` is fully non-interactive — it auto-detects the platform (iOS/Android), picks recommended defaults for all build settings, and auto-collects secrets (keystores, certificates, google-services.json, etc.) from disk. Zero prompts.
 
+**The Java in a generated Android or KMM pipeline** is the one the project states. The first of these that states one decides: `gradle/gradle-daemon-jvm.properties`, the Java its GitHub workflows that run on a push or a pull request set up, `.java-version`, `.sdkmanrc`. It is written as it is, unless it cannot be used. Then it is the next higher one of 8, 11, 17, 21 and 25 that fits and that the Gradle wrapper allows: when the stated one is not in that list, when the project's Gradle needs a newer Java, when its Android plugin does (only when the plugin's version can be read for certain), or when its Gradle files, `.tool-versions` or `.github/.java-version` name a newer one. Stated above what the wrapper allows, it is the newest the wrapper allows; stated above 25, it is the newest of those five that the wrapper allows and that is not below what the project needs, or the default, 17, when none is. A need that is itself above 25, such as `jvmToolchain(26)` beside a CI on 26, rules none of them out: with Gradle 9.5 that project gets 25, with 8.9 it gets 21, and the line says that the build machines carry nothing that new. The scan prints the choice and the reason in one line.
+
+The Java in the Gradle files (a toolchain, `sourceCompatibility`, `targetCompatibility`, `jvmTarget`) does not choose the Java cibuild writes. A project that states a Java only there states none, and gets the newest Java the wrapper allows, like any project that states none.
+
+From a workflow, `java-version` is read as a value, a list, a `|` block (its last line), and through `matrix` (with `include`) and `env`; so is a `java-version-file` that is a `.java-version` or `.sdkmanrc`. A job that sets up Java in any other way (a variable, a local action or reusable workflow that is not handed a `java-version`, SDKMAN, mise) is passed over, and the Java the other push and pull-request jobs name is used: of several, the highest that can be used as it is. When none of them can be read, the CI states none: the next place is asked, and the log says that the version could not be read when no place states one. The container image a job runs in states no Java, and its tag is never taken for one.
+
+**The variant in a generated Android pipeline** is `debug` (`primary`, `pull-request`) and `release`. With product flavors it is one flavored variant of each, such as `devDebug` and `devRelease`: in each flavor dimension the flavor marked `isDefault`, else the first one declared. That needs flavors and dimensions the build files say for certain, in the application's build file, a script it applies, the root's `subprojects { }`, or a convention plugin whose source is in the checkout. Otherwise (only folders under `app/src`, a condition, a computed name, an `isDefault` that is not a plain `true` or `false`, dimensions whose order is not written out, a variant filter, or more than one application module) it stays `debug` and `release`, and the log says that the project may have flavors. To build another variant, change `VARIANT` and the `gradle-build` inputs `build_type` and `gradle_task` (or `variant`, for an app bundle) of that workflow.
+
 If you need to import a pre-written pipeline instead: `ci init --import path/to/pipeline.yml`
 
 To add secrets non-interactively: `ci secrets add <KEY> .ci/pipelines/cibuild.yml --file <path>`
@@ -1464,7 +1472,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### android-build@1.1.0
 **Platform:** Android
 
-> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
+> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
 
 **Agent Notes:** Alternative to gradle-build that accepts higher-level inputs (variant, module, build_type) instead of direct gradle_task. Same executor as gradle-build under the hood. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
@@ -1476,7 +1484,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | project_location | no | `.` | Root directory of the Android project |
-| variant | no | `release` | Build variant (e.g. release, debug) |
+| variant | no | `release` | Build variant (e.g. release, debug, demoDebug), its own capitals kept in the task name |
 | module | no | `app` | Gradle module to build |
 | build_type | no | `apk` | Output type: apk or aab (aab runs :<module>:bundle<Variant>) |
 | gradle_task | no | - | Custom Gradle task (overrides variant/build_type) |
@@ -1568,7 +1576,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### android-lint@1.0.0
 **Platform:** Android
 
-> Runs Android lint checks via Gradle. Useful for catching code quality issues, potential bugs, and style violations in Android projects.
+> Runs Android lint checks via Gradle. Useful for catching code quality issues, potential bugs, and style violations in Android projects. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops.
 
 **Agent Notes:** Runs Android lint checks via Gradle. Add to PR workflows for code quality.
 
@@ -1579,7 +1587,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 |------|----------|---------|-------------|
 | project_location | no | `.` | Root directory of the Android project |
 | module | no | `app` | Gradle module to lint |
-| variant | no | `debug` | Build variant to lint (e.g. debug, release) |
+| variant | no | `debug` | Build variant to lint (e.g. debug, release, demoDebug). On a project with flavors, a plain build type lints the first variant of that type Gradle lists |
 
 **Example:**
 ```yaml
@@ -1594,7 +1602,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### android-unit-test@1.0.0
 **Platform:** Android
 
-> Runs Android unit tests via Gradle. Supports filtering to run specific test classes or methods using Gradle test filter patterns.
+> Runs Android unit tests via Gradle. Supports filtering to run specific test classes or methods using Gradle test filter patterns. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops.
 
 **Agent Notes:** Runs Android unit tests via Gradle. Add to PR and primary workflows. test_filter accepts Gradle test filter pattern (e.g. "com.example.MyTest").
 
@@ -1774,7 +1782,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### gradle-build@1.1.0
 **Platform:** Android
 
-> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
+> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
 
 **Agent Notes:** Builds Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after build. Use set-java-version before this step. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
@@ -1787,7 +1795,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 |------|----------|---------|-------------|
 | project_location | no | `.` | Root directory of the Android project |
 | build_type | no | `Release` | Build type (e.g. Release, Debug), or aab for an app bundle: bundle<Variant> |
-| variant | no | - | Build variant (e.g. release, debug, prodRelease); names the bundle task when build_type is aab |
+| variant | no | - | Build variant (e.g. release, debug, prodRelease); names the assemble task, or the bundle task when build_type is aab |
 | gradle_task | no | - | Gradle task to execute (overrides build_type). Left out: assembleRelease, assembleDebug for Debug, bundle<Variant> for aab |
 | gradle_options | no | - | Additional Gradle command-line options |
 | keystore_base64 | no | - | The keystore to sign with (.jks or .keystore), base64. Read from ANDROID_SIGNING_KEYSTORE_BASE64 when left out. With no keystore the build is not signed by this step, as in 1.0.0. The keystore reaches Gradle as the android.injected.signing.* properties, so the project needs no signing block; it is written to a temporary file outside the checkout and the artifacts and removed when Gradle is done |
@@ -1832,7 +1840,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### set-java-version@1.0.0
 **Platform:** Android
 
-> Sets JAVA_HOME for Android builds by detecting the installed Java version. Searches Homebrew, Android Studio JBR, java_home utility, and Linux paths to locate the correct JDK installation.
+> Sets JAVA_HOME for Android builds by detecting the installed Java version. Searches Homebrew, Android Studio JBR, java_home utility, and Linux paths to locate the correct JDK installation. A version that is not installed stops the build, and the message names an installed one to ask for instead, if the project builds with it.
 
 **Agent Notes:** Sets JAVA_HOME for Android builds. Searches Homebrew, Android Studio JBR, java_home utility, Linux paths. Must be placed before gradle-build or any Gradle-based step.
 
