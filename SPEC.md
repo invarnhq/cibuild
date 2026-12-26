@@ -1524,16 +1524,16 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### xcode-test-without-building@1.0.0
 **Platform:** iOS
 
-> Runs xcodebuild test-without-building to execute pre-compiled tests from an .xctestrun file. Use after xcode-build-for-test to split build and test phases, or to test on real devices. Tests always run on one simulator (parallel testing off): Xcode's parallel simulator clones can run out of memory. Before the tests start, the step starts the simulator they run on and waits until it is ready, so the first tests do not run on a simulator still starting; if that fails or takes over 10 minutes, the step says so and runs the tests anyway. When the tests fail, Xcode's full test results (screenshots, screen tree, logs) are kept as one zip, <name>-test-results.xcresult.zip; unzip it and open it in Xcode. A passing build keeps nothing extra.
+> Runs xcodebuild test-without-building to execute pre-compiled tests from an .xctestrun file. Use after xcode-build-for-test to split build and test phases, or to test on real devices. Tests always run on one simulator (parallel testing off): Xcode's parallel simulator clones can run out of memory. Before the tests start, the step starts the simulator they run on and waits until it is ready, so the first tests do not run on a simulator still starting; if that fails or takes over 10 minutes, the step says so and runs the tests anyway. When the tests fail, Xcode's full test results (screenshots, screen tree, logs) are kept as one zip, <name>-test-results.xcresult.zip; unzip it and open it in Xcode. A passing build keeps nothing extra. When the pipeline does not write xctestrun and no earlier step compiled tests in the build, the step says "No compiled tests to run. Skipping the test run." and passes, running nothing. A written xctestrun that is empty or names a file that is not there still stops the step.
 
-**Agent Notes:** Use after xcode-build-for-test. Requires the .xctestrun file path (auto-populated from CIBUILD_XCTESTRUN_FILE_PATH). Supports test filtering via only_testing/skip_testing and test repetition modes.
+**Agent Notes:** Use after xcode-build-for-test. Left out, xctestrun is the file xcode-build-for-test compiled (CIBUILD_XCTESTRUN_FILE_PATH); when no step compiled tests, the step passes and runs nothing. A written xctestrun must name an existing file. Supports test filtering via only_testing/skip_testing and test repetition modes.
 
 **Requires:** commands: `xcodebuild` | steps: `xcode-build-for-test`
 
 **Inputs:**
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| xctestrun | no | `$CIBUILD_XCTESTRUN_FILE_PATH` | Path to .xctestrun file (defaults to $CIBUILD_XCTESTRUN_FILE_PATH) |
+| xctestrun | no | `$CIBUILD_XCTESTRUN_FILE_PATH` | Path to .xctestrun file (defaults to $CIBUILD_XCTESTRUN_FILE_PATH; left out with no compiled tests, the step passes and runs nothing; written, it must name an existing file) |
 | destination | no | `auto` | Xcodebuild destination for the test run. auto (the default) runs on the newest standard iPhone (the plain model, not Pro, Pro Max, Plus, Air or e) on the newest iOS installed, and fails when none is installed. A written iPhone or iPad simulator that is installed runs as written; one that isn't runs on the nearest installed one (same kind of device, the nearest iOS), and the step says so in one line before the tests start. Other destinations (generic/..., id=..., a device, other platforms) are passed to xcodebuild as is. |
 | only_testing | no | - | Test identifiers to run (newline-separated) |
 | skip_testing | no | - | Test identifiers to skip (newline-separated) |
