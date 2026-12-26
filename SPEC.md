@@ -240,7 +240,9 @@ and `$((sum))`, with names in either case. A `$VAR` or a plain `${name}` inside 
 environment of the build. It does not see a variable that only the pipeline file's `envs` set, so `${SCHEME:-default}`
 gives `default` there: to use a shell form on one, assign it first (`scheme="$SCHEME"`, then `${scheme:-default}`).
 
-**The one exception is `JAVA_HOME`.** `gradle-build`, `android-build`, `android-lint` and `android-unit-test` run on the
+There are two exceptions, for the steps named below only: `JAVA_HOME`, and the credentials a step requires.
+
+**`JAVA_HOME`.** `gradle-build`, `android-build`, `android-lint` and `android-unit-test` run on the
 `JAVA_HOME` the pipeline file declares under `envs`:
 
 ```yaml
@@ -293,6 +295,60 @@ neither one nor a `java` that runs. A build that installs its own Java in a `scr
 
 This does not cover a `script` step that runs `./gradlew` itself, nor the other steps that run Gradle: put a
 `set-java-version` step before those, which sets `JAVA_HOME` for every step after it.
+
+**The credentials a step requires.** The steps below read a credential from the environment when they run. When the
+environment has none, they get the one given in the pipeline file's `envs` or stored as a secret (for the project, for
+the workflow, or uploaded with `ci secrets upload`):
+
+| Step | Names it gets | Given |
+|---|---|---|
+| `google-play-deploy`, `android-build-number` with `source: google-play` | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, `GOOGLE_PLAY_ACCESS_TOKEN`, `GOOGLE_PLAY_ACCESS_TOKEN_URL` | together |
+| `app-store-deploy`, `ios-build-number` with `source: app-store-connect` | `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, `APPLE_API_KEY_PATH` | each on its own |
+| `sign-apk` | `KEYSTORE_URL`, `KEYSTORE_PASSWORD`, `KEYSTORE_ALIAS` | together |
+| `github-release` | `GITHUB_TOKEN` | |
+| `sentry-symbols-upload` | `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | each on its own |
+| `firebase-app-distribution-deploy` | `FIREBASE_APP_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON` | each on its own |
+| `crashlytics-symbols-upload` | `FIREBASE_APP_ID` | |
+| `xcode-archive` with `signing_style: manual` | `APPLE_TEAM_ID` | |
+
+- What the environment has wins: the environment of the build, and what an earlier step saved with `envman add`.
+- Names given together are used only when the environment has none of them. With an access token in the environment and
+  a key under `envs`, the token is used. With only `KEYSTORE_URL` in the environment, the other two are not taken from
+  `envs`, and the step stops: give all three in one place.
+- The three parts of an App Store Connect key may be in different places: with `APPLE_API_KEY_PATH` in the environment
+  and the two ids under `envs`, the step has all three. They work only as a matching set, so Apple refuses parts of two
+  different keys.
+- A name set by an input is the one meant (`auth_token_var: MY_TOKEN`), and a value an input already gives is not asked
+  for in the environment.
+- The value goes to that step's process only. It is not in the step's script, the log, or what is saved for later steps.
+- A value is text: nothing in it is run. One that is only a reference nothing fills in (`GITHUB_TOKEN: $GITHUB_TOKEN`
+  with no such token anywhere) is no value.
+- **Optional settings.** When a step gets at least one of the names above this way, it also gets the settings it reads
+  only when they are there, each when the environment has none: `SENTRY_URL` (`sentry-symbols-upload`),
+  `FIREBASE_TESTER_GROUPS` and `FIREBASE_RELEASE_NOTES` (`firebase-app-distribution-deploy`),
+  `GOOGLE_PLAY_ACCESS_TOKEN_URL_AUTH` (when the token URL is given this way) and `APPLE_TEAM_ID` (`app-store-deploy`).
+  When the environment has everything the step requires, these come from the environment alone: a `SENTRY_URL` only
+  under `envs` is then not used.
+- **A `SENTRY_URL` line without an address stops `sentry-symbols-upload`** when the step gets at least one of its names
+  above this way, instead of sending the token to the public server: `SENTRY_URL: ""`, `SENTRY_URL:` with nothing after
+  it, a reference that comes out empty (`$SECRET{MY_SERVER}` with no such secret stored), and one nothing fills in
+  (`$MY_SERVER` with no such variable). An address in the environment, also one an earlier step saved with `envman add`,
+  is used and the step goes on. With no `SENTRY_URL` line and no address anywhere, the upload goes to the public server,
+  sentry.io. When the environment has the token, the organization and the project, the line is not looked at.
+- A stored secret may also be a variable `CIBUILD_<NAME>` in the environment `ci` runs in (`CIBUILD_GITHUB_TOKEN` for
+  `GITHUB_TOKEN`). It counts when there is no `.cibuild-secrets.json` and nothing uploaded with `ci secrets upload`.
+- Each value is in the environment of the step's shell under a name that starts with `CIBUILD_GIVEN_CREDENTIAL_` until
+  the login profile has run, so a program the profile starts inherits it. The step's own lines and tools do not see
+  that name.
+- With `set -x` in the login profile, the lines that hand the values over are not traced. The step's own lines are, as
+  they always were, and print a credential they read, wherever it comes from.
+
+These steps really publish, number or sign once they have the credential. That includes a step marked `is_skippable`
+whose failure for want of it used to go unnoticed, and `ci run` without `--local` on a computer with a
+`.cibuild-secrets.json`.
+
+Apart from these names in these steps, nothing a step runs sees the pipeline file's `envs`: not a `script` step, not
+Gradle, not fastlane.
 
 ## 4.1 Pipeline Metadata (`meta`)
 
@@ -809,7 +865,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 | auth_token_var | no | `SENTRY_AUTH_TOKEN` | Secret holding the Sentry auth token (an organization token, scope org:ci) |
 | org_var | no | `SENTRY_ORG` | Variable holding the Sentry organization slug |
 | project_var | no | `SENTRY_PROJECT` | Variable holding the Sentry project slug |
-| url_var | no | `SENTRY_URL` | Variable holding the address of a self-hosted Sentry server. Empty: sentry.io |
+| url_var | no | `SENTRY_URL` | Variable holding the address of a self-hosted Sentry server. Not set: sentry.io. A line for it under envs that gives no address stops the step when a credential comes from envs or a stored secret |
 | symbols_path | no | - | The symbols to upload. Default: $CIBUILD_MAPPING_PATH on Android; $CIBUILD_DSYM_PATH, else the archive's dSYMs folder, on iPhone |
 
 **Outputs:** `CIBUILD_SENTRY_SYMBOLS`
@@ -1222,12 +1278,14 @@ Each heading gives a step's current version. A step has one implementation: nami
 ```
 
 ---
-### swiftlint@1.0.0
+### swiftlint@1.1.0
 **Platform:** iOS
 
-> Runs SwiftLint on the project with configurable reporter, strict mode, and support for linting only changed files.
+> Runs SwiftLint on the project with configurable reporter, strict mode, and support for linting only changed files. Since 1.1.0 the log names the SwiftLint version before linting (a "Tools: SwiftLint <version>" line), and a run with violations that break the build still writes its report, sets its outputs and says so before the step ends with SwiftLint's own exit code. The build breaks exactly when SwiftLint exits non-zero: an error does, warnings alone do not unless strict mode is on (the input, or the project's .swiftlint.yml). The number of violations, from SwiftLint's own summary line, is published as CIBUILD_SWIFTLINT_VIOLATION_COUNT; with quiet mode SwiftLint prints no summary, a line says the number is not known and the output is not set.
 
 **Agent Notes:** Use after git-clone to lint Swift source files. Requires SwiftLint installed (brew install swiftlint). Supports .swiftlint.yml config.
+
+**Versions:** base 1.0.0, then 1.1.0
 
 **Requires:** commands: `swiftlint` | steps: `git-clone`
 
@@ -1241,11 +1299,11 @@ Each heading gives a step's current version. A step has one implementation: nami
 | strict | no | `no` | Use strict mode — warnings become errors (yes/no) |
 | quiet | no | `no` | Suppress status logs (yes/no) |
 
-**Outputs:** `CIBUILD_SWIFTLINT_REPORT`, `CIBUILD_SWIFTLINT_REPORT_PATH`
+**Outputs:** `CIBUILD_SWIFTLINT_REPORT`, `CIBUILD_SWIFTLINT_REPORT_PATH`, `CIBUILD_SWIFTLINT_VIOLATION_COUNT`
 
 **Example:**
 ```yaml
-- swiftlint@1.0.0:
+- swiftlint@1.1.0:
     inputs:
       linting_path: "./Sources"
       reporter: "json"
