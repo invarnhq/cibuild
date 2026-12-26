@@ -249,27 +249,47 @@ app:
     - JAVA_HOME: /usr/lib/jvm/java-21-openjdk
 ```
 
-The first of these that sets one is used: an earlier step (`set-java-version`, or a script with `envman add`), the file's
-`envs` (the workflow's before the app's), the environment of the build. When the declared folder does not exist, or
-is no Java home (it has no `bin/java`: a Mac's `x.jdk` without `/Contents/Home`, a path that ends in `/bin`), the same
-version of Java is looked for in these places, and the first that has it is used:
+The first of these that sets one is used:
 
-1. the `JAVA_HOME` of the build's environment, whatever its folder;
+1. an earlier step (`set-java-version`, or a script with `envman add`);
+2. the file's `envs` (the workflow's before the app's);
+3. the `JAVA_HOME` `ci` itself was started with, for example one the service that starts the build gives it;
+4. the `JAVA_HOME` of the step's login shell. When there is none, Gradle runs the `java` on `PATH`.
+
+When the folder of 2 or 3 does not exist, or is no Java home (it has no `bin/java`: a Mac's `x.jdk` without
+`/Contents/Home`, a path that ends in `/bin`), the same version of Java is looked for in these places, and the first that
+has it is used:
+
+1. the `JAVA_HOME` of the step's login shell, whatever its folder;
 2. Homebrew's `openjdk@21`, the Java inside Android Studio, and what macOS's `java_home` finds;
 3. the folder `JAVA_HOME_21_X64` names;
 4. `temurin-21-jdk-amd64`, `java-21-openjdk-amd64` and `java-21-openjdk` in `/usr/lib/jvm`;
-5. the Java the declared path is a part of or holds;
+5. the folder `ci` was started with as `JAVA_HOME`, and the Java the asked path is a part of or holds;
 6. the `java` on `PATH` (`JAVA_HOME` is then left unset, and Gradle runs that one).
 
 Each is asked for its version, and one of another version is passed over, whatever its folder is called. A Java that is
-in none of these places is not found, though it may be installed. When none has the version, or the declared path gives
-no version to look for, the step stops.
+in none of these places is not found, though it may be installed. When none has the version, or the path gives no
+version to look for, the step stops.
+
+Every step starts a login shell, whose profile may set a `JAVA_HOME` of its own, as on a Linux build image. It does not
+replace the one `ci` was started with for these four steps. So a build that was given a Java that is not installed, or a
+missing folder that names no version, stops instead of running on the profile's Java; and on a computer where the
+terminal's `JAVA_HOME` and the bash login profile's differ, a local run follows the terminal. Only when an earlier step
+of the build changes what the login profile sets (an installer of a Java may) is the profile's used. The `JAVA_HOME`
+`ci` was started with is text: nothing in it is run or filled in but a leading `~/`, and one that is a shell expression
+and no folder is not used, with one line in the log. Other steps are not covered: their `JAVA_HOME` is
+the login shell's, as ever.
 
 The value may name other variables (`$JDKS/21`, `${HOME}/jdks/21`) and may start with `~/`. A value with any other shell
 form in it is not a path and is never run, so it declares none: `$(/usr/libexec/java_home -v 21)`, backticks,
-`${JAVA_HOME:-/opt/jdk}`, `${{ env.JAVA_HOME_21_X64 }}`. The step then runs on the Java of the build's environment, and
-one line in its log says the value is not used and to add a `set-java-version` step to choose the Java (no line when an
-earlier step set one). A `JAVA_HOME` with no value (`""`), or whose value comes out empty, declares none either.
+`${JAVA_HOME:-/opt/jdk}`, `${{ env.JAVA_HOME_21_X64 }}`. The step then runs on the next of the four above, and one line
+in its log says the value is not used and to add a `set-java-version` step to choose the Java (no line when an earlier
+step set one). A `JAVA_HOME` with no value (`""`), or whose value comes out empty, declares none either.
+
+When there is no Java at all, `ci validate` and `ci run` warn in one line and go on: "No Java found: JAVA_HOME is not set
+and no java runs. Add a set-java-version step before gradle-build, or set JAVA_HOME." That is when no
+`set-java-version` step comes before the first of these four steps, nothing gives a `JAVA_HOME`, and the login shell has
+neither one nor a `java` that runs. A build that installs its own Java in a `script` step can leave the line aside.
 
 This does not cover a `script` step that runs `./gradlew` itself, nor the other steps that run Gradle: put a
 `set-java-version` step before those, which sets `JAVA_HOME` for every step after it.
@@ -1508,7 +1528,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### android-build@1.1.0
 **Platform:** Android
 
-> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. A JAVA_HOME the pipeline file declares under envs is used, unless an earlier step set one. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
+> Alternative Android build step that accepts higher-level inputs (variant, module, build_type) instead of a direct gradle_task. Uses the same executor as gradle-build. Requires JAVA_HOME to be set. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. A JAVA_HOME the pipeline file declares under envs is used, unless an earlier step set one. Else the JAVA_HOME ci was started with is, also when the login profile sets another. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
 
 **Agent Notes:** Alternative to gradle-build that accepts higher-level inputs (variant, module, build_type) instead of direct gradle_task. Same executor as gradle-build under the hood. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
@@ -1612,7 +1632,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### android-lint@1.0.0
 **Platform:** Android
 
-> Runs Android lint checks via Gradle. Useful for catching code quality issues, potential bugs, and style violations in Android projects. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. A JAVA_HOME the pipeline file declares under envs is used, unless an earlier step set one.
+> Runs Android lint checks via Gradle. Useful for catching code quality issues, potential bugs, and style violations in Android projects. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. A JAVA_HOME the pipeline file declares under envs is used, unless an earlier step set one. Else the JAVA_HOME ci was started with is, also when the login profile sets another.
 
 **Agent Notes:** Runs Android lint checks via Gradle. Add to PR workflows for code quality.
 
@@ -1638,7 +1658,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### android-unit-test@1.0.0
 **Platform:** Android
 
-> Runs Android unit tests via Gradle. Supports filtering to run specific test classes or methods using Gradle test filter patterns. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. A JAVA_HOME the pipeline file declares under envs is used, unless an earlier step set one.
+> Runs Android unit tests via Gradle. Supports filtering to run specific test classes or methods using Gradle test filter patterns. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. A JAVA_HOME the pipeline file declares under envs is used, unless an earlier step set one. Else the JAVA_HOME ci was started with is, also when the login profile sets another.
 
 **Agent Notes:** Runs Android unit tests via Gradle. Add to PR and primary workflows. test_filter accepts Gradle test filter pattern (e.g. "com.example.MyTest").
 
@@ -1818,7 +1838,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### gradle-build@1.1.0
 **Platform:** Android
 
-> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. A JAVA_HOME the pipeline file declares under envs is used, unless an earlier step set one. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
+> Builds an Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after a successful build. Requires JAVA_HOME to be set. When JAVA_HOME names a folder that does not exist and that Java is not found elsewhere, the step stops. A JAVA_HOME the pipeline file declares under envs is used, unless an earlier step set one. Else the JAVA_HOME ci was started with is, also when the login profile sets another. Since 1.1.0 it signs the build from a keystore handed to it (keystore_base64, keystore_password, key_alias, key_password, each read from its ANDROID_SIGNING_ variable when left out) through Gradle's injected signing properties, so the project needs no signing block. With no keystore it signs nothing, as 1.0.0 did. Since 1.1.0 build_type aab builds an app bundle (bundle<Variant>, the variant defaulting to release; an explicit gradle_task still wins), and the mapping.txt R8 wrote for the built app is copied to the artifacts and exported as CIBUILD_MAPPING_PATH. A version code published by android-build-number (CIBUILD_ANDROID_VERSION_CODE) is set on every output of every application variant through an init script outside the checkout; no project file is edited and the version name is unchanged. When android-build-number publishes CIBUILD_ANDROID_VERSION_CODE_RULE higher (its google-play source), each output gets the higher of that code and its own, and one log line says which won. A version name published by android-version-name (CIBUILD_ANDROID_VERSION_NAME) is set on every output of every application variant the same way, through its own init script outside the checkout; no project file is edited and the version code is unchanged. Without one the project's own version name stands.
 
 **Agent Notes:** Builds Android project with Gradle. Auto-detects and makes gradlew executable. Locates and exports APK/AAB paths after build. Use set-java-version before this step. To sign, hand a keystore (keystore_base64 or ANDROID_SIGNING_KEYSTORE_BASE64) with its password and key alias; nothing handed means an unsigned step, as 1.0.0.
 
