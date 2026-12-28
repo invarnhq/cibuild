@@ -1278,14 +1278,14 @@ Each heading gives a step's current version. A step has one implementation: nami
 ```
 
 ---
-### swiftlint@1.1.0
+### swiftlint@1.2.0
 **Platform:** iOS
 
-> Runs SwiftLint on the project with configurable reporter, strict mode, and support for linting only changed files. Since 1.1.0 the log names the SwiftLint version before linting (a "Tools: SwiftLint <version>" line), and a run with violations that break the build still writes its report, sets its outputs and says so before the step ends with SwiftLint's own exit code. The build breaks exactly when SwiftLint exits non-zero: an error does, warnings alone do not unless strict mode is on (the input, or the project's .swiftlint.yml). The number of violations, from SwiftLint's own summary line, is published as CIBUILD_SWIFTLINT_VIOLATION_COUNT; with quiet mode SwiftLint prints no summary, a line says the number is not known and the output is not set.
+> Runs SwiftLint on the project with configurable reporter, strict mode, and support for linting only changed files. Since 1.1.0 the log names the SwiftLint version before linting (a "Tools: SwiftLint <version>" line), and a run with violations that break the build still writes its report, sets its outputs and says so before the step ends with SwiftLint's own exit code. The build breaks exactly when SwiftLint exits non-zero: an error does, warnings alone do not unless strict mode is on (the input, or the project's .swiftlint.yml). The number of violations, from SwiftLint's own summary line, is published as CIBUILD_SWIFTLINT_VIOLATION_COUNT; with quiet mode SwiftLint prints no summary, a line says the number is not known and the output is not set. Since 1.2.0 the report gives every file as a path from the repository root, for every reporter; the log says which settings were used ("SwiftLint rules: .swiftlint.yml", or "defaults" when the linting path has no .swiftlint.yml) and the totals ("SwiftLint found 3 violations: 1 error, 2 warnings"); and a clean run's report, empty before with a reporter that prints one line per violation, says "SwiftLint found 0 violations".
 
 **Agent Notes:** Use after git-clone to lint Swift source files. Requires SwiftLint installed (brew install swiftlint). Supports .swiftlint.yml config.
 
-**Versions:** base 1.0.0, then 1.1.0
+**Versions:** base 1.0.0, then 1.1.0, 1.2.0
 
 **Requires:** commands: `swiftlint` | steps: `git-clone`
 
@@ -1303,7 +1303,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 
 **Example:**
 ```yaml
-- swiftlint@1.1.0:
+- swiftlint@1.2.0:
     inputs:
       linting_path: "./Sources"
       reporter: "json"
