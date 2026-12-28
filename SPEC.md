@@ -66,6 +66,9 @@ ci init --create
 
 # Non-interactive: import an existing YAML pipeline file
 ci init --import path/to/pipeline.yml
+
+# Any of the three: also write a GitHub Actions workflow, .github/workflows/ci.yml
+ci init --create --github-actions
 ```
 
 This will:
@@ -449,7 +452,7 @@ Use `destination: "auto"` in curated templates that need to survive Apple's devi
 
 ## 5. Step Catalog
 
-Each heading gives a step's current version. A step has one implementation: naming its current version or any earlier one (`google-play-deploy@1.0.0`) runs the current step. Each step has a base version, the version it had when step versions started to be recorded; the base and everything before it need nothing new (what earlier versions added is described in the step's own text). **Versions** gives the base when it is not 1.0.0, then each version after the base and the variables it reads when set; every one of them is optional, so an unset value keeps the earlier behaviour. A step with no **Versions** line is at base 1.0.0 with nothing after it. A version of the step's own major number newer than its current one stops the pipeline before anything runs (`Unknown step version: <name>@<version>. This cibuild has <name> up to <current>; update cibuild, or ask for <current> or lower.`). Not refused, and run as the current step: a version with another major number (another tool's numbering, as in pipelines written for Bitrise), and every step of a pipeline that declares `default_step_lib_source`. The build log names the version each step ran (`[step_<n>] Step: <name>@<version>`) and the cibuild that ran the build (`cibuild <version>`).
+Each heading gives a step's current version. A step has one implementation: naming its current version or any earlier one (`google-play-deploy@1.0.0`) runs the current step. Each step has a base version, the version it had when step versions started to be recorded; the base and everything before it need nothing new (what earlier versions added is described in the step's own text). **Versions** gives the base when it is not 1.0.0, then each version after the base and the variables it reads when set; every one of them is optional, so an unset value keeps the earlier behaviour. A step with no **Versions** line is at base 1.0.0 with nothing after it. A version of the step's own major number newer than its current one stops the pipeline before anything runs (`Unknown step version: <name>@<version>. This cibuild has <name> up to <current>; update cibuild, or ask for <current> or lower.`). Not refused, and run as the current step: a version with another major number (another tool's numbering, as in pipelines written for Bitrise), and every step of a pipeline that declares `default_step_lib_source`. A step name that is not in this catalog stops the pipeline before anything runs, and `ci validate` reports it (`Unknown step: <name>@<version> (step <n> of workflow '<workflow>'). This cibuild has no step with that name; check the spelling, or update cibuild.`). Skipped with a warning instead: any such step of a pipeline that declares `default_step_lib_source`, and a few Bitrise steps cibuild has a suggestion for (such as `npm`, `yarn`, `danger` and `deploy-to-bitrise-io`); the run then ends with `Completed, with <n> unsupported steps skipped.` The build log names the version each step ran (`[step_<n>] Step: <name>@<version>`) and the cibuild that ran the build (`cibuild <version>`).
 
 <!-- BEGIN STEP CATALOG -->
 
