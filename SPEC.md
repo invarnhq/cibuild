@@ -265,8 +265,8 @@ gives `default` there: to use a shell form on one, assign it first (`scheme="$SC
 
 There are two exceptions, for the steps named below only: `JAVA_HOME`, and the credentials a step requires.
 
-**`JAVA_HOME`.** `gradle-build`, `android-build`, `android-lint` and `android-unit-test` run on the
-`JAVA_HOME` the pipeline file declares under `envs`:
+**`JAVA_HOME`.** `gradle-build`, `android-build`, `android-lint`, `android-unit-test` and a `script` step that runs bash
+use the `JAVA_HOME` the pipeline file declares under `envs`:
 
 ```yaml
 app:
@@ -302,8 +302,8 @@ missing folder that names no version, stops instead of running on the profile's 
 terminal's `JAVA_HOME` and the bash login profile's differ, a local run follows the terminal. Only when an earlier step
 of the build changes what the login profile sets (an installer of a Java may) is the profile's used. The `JAVA_HOME`
 `ci` was started with is text: nothing in it is run or filled in but a leading `~/`, and one that is a shell expression
-and no folder is not used, with one line in the log. Other steps are not covered: their `JAVA_HOME` is
-the login shell's, as ever.
+and no folder is not used, with one line in the log. Steps other than these and a bash `script` are not covered: their
+`JAVA_HOME` is an earlier step's or the login shell's, as ever.
 
 The value may name other variables (`$JDKS/21`, `${HOME}/jdks/21`) and may start with `~/`. A value with any other shell
 form in it is not a path and is never run, so it declares none: `$(/usr/libexec/java_home -v 21)`, backticks,
@@ -316,8 +316,86 @@ and no java runs. Add a set-java-version step before gradle-build, or set JAVA_H
 `set-java-version` step comes before the first of these four steps, nothing gives a `JAVA_HOME`, and the login shell has
 neither one nor a `java` that runs. A build that installs its own Java in a `script` step can leave the line aside.
 
-This does not cover a `script` step that runs `./gradlew` itself, nor the other steps that run Gradle: put a
-`set-java-version` step before those, which sets `JAVA_HOME` for every step after it.
+A `script` step that runs bash has the Java of the same four sources in the same order, on Linux and on macOS: in
+`JAVA_HOME`, and as the `java` (`keytool`, `jarsigner`) on `PATH`. What the script sets itself comes after and wins, in
+whatever way it sets it; only text that has the value written in (below) does not follow it. It
+differs from the Gradle steps in these points:
+
+- `PATH` changes only when a Java was chosen: by an earlier step, by the file's `envs`, or by starting `ci` with a
+  `JAVA_HOME` other than the one the login profile gives on its own, also when the profile gives none. The chosen Java's
+  `bin` then comes first, also before the folders of a `PATH` an earlier step saved. With none chosen, `JAVA_HOME` and
+  `PATH` are the login shell's.
+- When the chosen folder is missing or holds no Java, the script is not stopped and no other Java is looked for.
+  `JAVA_HOME` is the value as given, `PATH` does not change, and one line warns. So a script can install that Java there.
+  A `./gradlew` in it most likely fails until it has, because Gradle checks that `JAVA_HOME` is a Java; it does so also
+  where a Gradle step finds the same version in another folder and runs on that.
+- `$JAVA_HOME` and `${JAVA_HOME}` in the script are read by bash when the step runs, and an escaped `\$JAVA_HOME` stays as
+  written. In these places the value cibuild knows before the build starts is written in, as for any other variable, and
+  does not follow a `set-java-version` step or what the script sets by sourcing a file or with `eval`:
+  - in single quotes, in a here-document with a quoted delimiter, and for `{{getenv "JAVA_HOME"}}`;
+  - anywhere inside a replacement, `${X/pattern/text}`, `${X//…}`, `${X/#…}` or `${X/%…}`
+    (`${PATH/$JAVA_HOME\/bin:/}`): bash 3.2, a Mac's `/bin/bash`, cannot read a default in the pattern, and cibuild keeps
+    the earlier text in the whole replacement. So a script that writes `"$JAVA_HOME"` there and also elsewhere can see two
+    different Javas after a `set-java-version` step, or after it sourced its own, and fail where it passed before: a loop
+    over `"$JAVA_HOME"/bin/*` with `${t/"$JAVA_HOME"\/bin/dest}`, for example. The other expansions
+    (`${PATH#$JAVA_HOME/bin:}`, `${JDK:-$JAVA_HOME}`) are read;
+  - for a `JAVA_HOME` that is a shell expression, is stored as a secret, is written for bash to take apart, has no value,
+    or has a part from outside the file that is not safe or is only known when the step runs (all below). So with
+    `JAVA_HOME: $JDKS/21`, where `JDKS` has no value in the file, `$JAVA_HOME` in a script after a `set-java-version`
+    step is still `$JDKS/21`, while `JAVA_HOME` in its environment and `java` on `PATH` are the chosen Java.
+
+  On a pipeline that is not Linux, a `JAVA_HOME` that has no line in the file is never written in. On Linux with no
+  `JAVA_HOME` anywhere, `$JAVA_HOME` in the script is `/usr/lib/jvm/java-17-openjdk`, and an escaped `\$JAVA_HOME` is
+  empty (`bash -c "echo \$JAVA_HOME"`). When an earlier step saved an empty `JAVA_HOME` and `ci` was started with one,
+  `$JAVA_HOME` in a later script is empty.
+- A declared `JAVA_HOME` that bash reads otherwise written in than from a variable is written into the script, as for
+  any other variable: one with a quote, a backslash, a brace, a leading `~`, or any sign but letters, digits, blanks and
+  `_ . / : @ + , % -` in it, such as `/Applications/Android\ Studio.app/Contents/jbr/Contents/Home`. There `$JAVA_HOME`
+  does not follow a later `set-java-version` step; `JAVA_HOME` in the environment and `PATH` do. In the environment such
+  a value is used when it starts with `/` or `~/` (the home folder) and that very path, with its quotes and backslashes,
+  holds a Java. Else it counts as not declared for a script, without a line in the log, because it names no folder as it
+  stands. Written without quotes and backslashes, a path with a space works everywhere.
+- A `JAVA_HOME` line with no value (`JAVA_HOME: ""`) declares none, and `$JAVA_HOME` written in the script then is what is
+  known before the build starts, also after a `set-java-version` step: nothing on macOS, `/usr/lib/jvm/java-17-openjdk` on
+  Linux. When `ci` was started with one, it is as if the line were not there. A `JAVA_HOME:` line with nothing after it
+  declares none either, but `$JAVA_HOME` written in the script is then the text `null`.
+- A variable of `envs` made from `$JAVA_HOME` (`TOOLS: $JAVA_HOME/bin`) keeps the value from before the build started,
+  also after a `set-java-version` step.
+- A `JAVA_HOME` under `envs` that is a shell expression is run where the script writes `$JAVA_HOME`, and nowhere else.
+  Every bash `script` step then prints the line that says the value is not used, as the Gradle steps do: `java` and a
+  `./gradlew` in the script run on the next of the four.
+- The script may run what `JAVA_HOME` holds (`sh -c "$JAVA_HOME/bin/java"`), so where the declared value comes from
+  counts. One that is all text of the pipeline file is used as it is: written out, or made of other `envs` that are, and
+  of `$HOME`. One with a part from anywhere else is used only when the whole value, filled in, holds nothing but
+  letters, digits and `_ . / : @ + , % -`. Otherwise it is never put in the script's environment. From anywhere else is:
+  a branch, a tag or any other built-in, a stored value, the environment `ci` runs in (also through an `envs` line left
+  empty), and what an earlier step saved, whatever the variable is called and however many `envs` are in between. So
+  `JAVA_HOME: $JDKS/21` is not used by a script when `JDKS` is given to the build and holds a space; the Gradle steps
+  still use it. When it is not used, the script has the next of the four, one line in its log says so without the value,
+  and `$JAVA_HOME` written in the script is the declared value, as text, also after a `set-java-version` step.
+- A declared `JAVA_HOME` that passes this check also comes first on `PATH`. So a pipeline that names its Java folder
+  from text of the repository, for example the branch's name inside the checkout
+  (`$CIBUILD_SOURCE_DIR/$CIBUILD_GIT_BRANCH`), runs that folder's tools first in its scripts, when it holds a
+  `bin/java`.
+- Not judged are the `JAVA_HOME` `ci` itself was started with and `HOME`, because who starts the build chooses them, and
+  a `JAVA_HOME` an earlier step itself saved: it is passed on as it is, as it always was, so a step must not save text
+  of the repository under that name. A declared `$HOME/jdks/21` is used also where the home folder's name holds a space.
+- While a variable the declared value names is empty or not set at that step, the value counts as not declared yet for a
+  script: `JAVA_HOME: $JDKS/21` before the step that saves `JDKS`. The script then has the next of the four, without a
+  line in the log, and the declared one from the step on where every name has a value. That is for names cibuild has no
+  value for before the build starts. A name the file leaves empty (`JDKS: ""`) is filled in with nothing at once when
+  its line comes before the `JAVA_HOME` line, also when `JDKS` is given to `ci`: the value then stays `/21` for the
+  whole build, and a script takes it for not declared throughout. Put the `JDKS` line after the `JAVA_HOME` line, or
+  leave it out. The Gradle steps do not wait for a name: they use the value with nothing in its place.
+- A `JAVA_HOME` of `/usr`, declared or given to `ci`, is not chosen for a script, on Linux and on macOS: `JAVA_HOME`,
+  `PATH` and `$JAVA_HOME` in the script are as if it chose nothing, and one line in the log says so. On a Mac,
+  `/usr/bin/java` runs the `java` of `JAVA_HOME`, so with `/usr` it never ends. One an earlier step saved is passed on.
+- When the login profile makes `JAVA_HOME` read-only, the script runs with the profile's, and one line says so when
+  another was chosen. When it makes `PATH` read-only, only `JAVA_HOME` is the chosen one, and one line says so.
+
+This does not cover a `script` step that runs python, ruby or node, nor the other steps that run Gradle. Those have the
+`JAVA_HOME` of a `set-java-version` step before them, except a python, ruby or node script, which has none of an earlier
+step's variables.
 
 **The credentials a step requires.** The steps below read a credential from the environment when they run. When the
 environment has none, they get the one given in the pipeline file's `envs` or stored as a secret (for the project, for
@@ -599,9 +677,9 @@ Each heading gives a step's current version. A step has one implementation: nami
 ### fastlane@1.0.0
 **Platform:** All
 
-> Runs a fastlane lane with Gemfile/Bundler detection. Automatically uses bundle exec when a Gemfile with the fastlane gem is detected. Optionally updates the fastlane gem before execution.
+> Runs a fastlane lane with Gemfile/Bundler detection. Automatically uses bundle exec when a Gemfile with the fastlane gem is detected. Optionally updates the fastlane gem before execution. On a Mac it picks a Ruby that can run fastlane, not macOS's own Ruby 2.6, and the log names that Ruby and the fastlane version.
 
-**Agent Notes:** Use after git-clone and any dependency installation steps. The lane input is required. If your Fastfile is not in the repo root, set work_dir to the parent directory of the fastlane directory. Provisioning profiles fastlane installs (match, sigh) land where xcodebuild reads them, even when $HOME is a scratch folder ($CIBUILD_USER_HOME names the real home).
+**Agent Notes:** Use after git-clone and any dependency installation steps. The lane input is required. If your Fastfile is not in the repo root, set work_dir to the parent directory of the fastlane directory. Provisioning profiles fastlane installs (match, sigh) land where xcodebuild reads them, even when $HOME is a scratch folder ($CIBUILD_USER_HOME names the real home). On a Mac, bundle install, bundle exec and the fastlane update run under the Ruby cocoapods-install picks: Homebrew's ruby@3.3, or Homebrew's ruby when Gemfile.lock (RUBY VERSION) or .ruby-version names its version. With neither, a Ruby 3 or newer first on PATH is used, and without one the step fails and says what it looked for. Gems go to a folder of the build's own. With no fastlane in the Gemfile, the newest one is installed on every build; set update_fastlane to false to run the fastlane the machine has, which is quicker and needs no Ruby. With fastlane in the Gemfile, false skips bundle install, so an earlier step must have installed the gems.
 
 **Requires:** steps: `git-clone`
 
@@ -610,7 +688,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 |------|----------|---------|-------------|
 | lane | yes | - | Fastlane lane to run |
 | work_dir | no | - | Working directory (parent of fastlane directory) |
-| update_fastlane | no | `true` | Update fastlane gem before run (true/false) |
+| update_fastlane | no | `true` | Before the run, install the newest fastlane, or run bundle install when the Gemfile names fastlane (true/false) |
 | verbose_log | no | `no` | Enable verbose logging (yes/no) |
 | enable_cache | no | `yes` | Enable collecting files to be included in build cache (yes/no) |
 
@@ -853,7 +931,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 
 > Executes an arbitrary script using the specified runner. Supports bash, python, ruby, node, or any interpreter available on the system.
 
-**Agent Notes:** Execute arbitrary bash/python/ruby/node scripts. Use for custom build logic not covered by other steps. Set runner_bin to python/ruby/node for non-bash scripts. A bash script that installs a provisioning profile under $HOME/Library installs it where xcodebuild reads it, even when $HOME is a scratch folder ($CIBUILD_USER_HOME names the real home).
+**Agent Notes:** Execute arbitrary bash/python/ruby/node scripts. Use for custom build logic not covered by other steps. Set runner_bin to python/ruby/node for non-bash scripts. A bash script that installs a provisioning profile under $HOME/Library installs it where xcodebuild reads it, even when $HOME is a scratch folder ($CIBUILD_USER_HOME names the real home). A bash script has the Java the Gradle steps run on, in JAVA_HOME and on PATH: the one of an earlier set-java-version step, else of the pipeline file's envs, else the one ci was started with, else the login shell's.
 
 **Inputs:**
 | Name | Required | Default | Description |
@@ -1979,7 +2057,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 
 > Sets JAVA_HOME for Android builds by detecting the installed Java version. Searches Homebrew, Android Studio JBR, java_home utility, and Linux paths to locate the correct JDK installation. A version that is not installed stops the build, and the message names an installed one to ask for instead, if the project builds with it.
 
-**Agent Notes:** Sets JAVA_HOME for Android builds. Searches Homebrew, Android Studio JBR, java_home utility, Linux paths. Must be placed before gradle-build or any Gradle-based step.
+**Agent Notes:** Sets JAVA_HOME for Android builds. Searches Homebrew, Android Studio JBR, java_home utility, Linux paths. Must be placed before gradle-build or any Gradle-based step. A bash script step after it has the same Java, in JAVA_HOME and as the java on PATH.
 
 **Inputs:**
 | Name | Required | Default | Description |
