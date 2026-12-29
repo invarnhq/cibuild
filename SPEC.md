@@ -235,6 +235,26 @@ also each plain `${name}`: braces around nothing but letters, digits and `_`, in
 instead of running the step with nothing in its place. That includes `${1}` and a name in small letters the script sets
 itself: write those without braces (`$1`, `$name`). A name in capitals the script sets itself is not reported.
 
+**Saved by an earlier script:** a name a bash `script` step saves with `envman add --key NAME` is not reported in the
+bash `script` steps after it in the workflow: `$NAME` stays as written there, and the shell reads it when the step runs.
+The name must be written out in the script: `--key NAME` or `-k NAME`, in quotes or not, with `--value`, `--valuefile` or
+a value piped in, also in an `if`, a loop, a function or a subshell. It counts too when the saving step is skippable or
+conditional. When that step saved nothing, `$NAME` is empty, and a script under `set -u` fails there with "unbound
+variable": write `${NAME:-}` to allow for it.
+
+Still reported: a name read by any other step, by a python, ruby or node script, in the script's `working_dir` or
+`runner_bin`, in the path of a `{{checksum}}`, or in a script that also asks for it with `{{getenv}}`; one that only a
+later step or the step itself saves; and one whose key is made while the script runs (`--key "$X"`), stands in text the
+script hands to another shell (`bash -c "…"`), or is written `--key=NAME`, which `envman` does not accept. `$NAME` in
+single quotes stays the text `$NAME`, as in any script.
+
+A value a script saves is the pipeline's own doing: it is not checked where a later script runs it as code
+(`eval "echo $NAME"`, `sh -c "… $NAME"` and the like), just as with `${NAME:-}`. So do not save text of the repository,
+such as a branch's name, and run it that way. The guard on cibuild's own repository variables (`$CIBUILD_GIT_BRANCH` and
+the like), named directly in a script, is as before. Any other name an earlier script saves is not checked there,
+wherever its value comes from: also when that `envman add` never ran and the value is from the environment `ci` was
+started with.
+
 **Left to the shell:** everything else that starts with `$` stays as written and is never reported, whether or not the
 variable has a value: `${VAR:-default}`, `${VAR:=default}`, `${VAR:+other}`, `${VAR:?message}`, `${VAR#prefix}`,
 `${VAR%suffix}`, `${VAR/a/b}`, `${VAR:0:3}`, `${VAR^^}`, `${#VAR}`, `${!VAR}`, `${VAR[@]}`, `$name`, `$1`, `$(command)`
