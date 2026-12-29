@@ -240,7 +240,8 @@ bash `script` steps after it in the workflow: `$NAME` stays as written there, an
 The name must be written out in the script: `--key NAME` or `-k NAME`, in quotes or not, with `--value`, `--valuefile` or
 a value piped in, also in an `if`, a loop, a function or a subshell. It counts too when the saving step is skippable or
 conditional. When that step saved nothing, `$NAME` is empty, and a script under `set -u` fails there with "unbound
-variable": write `${NAME:-}` to allow for it.
+variable": write `${NAME:-}` to allow for it. The name `CIBUILD_SAVED_RECORD` is reserved: bash steps use it to load the
+saved values, and a variable of that name, saved or from the environment, does not reach them.
 
 Still reported: a name read by any other step, by a python, ruby or node script, in the script's `working_dir` or
 `runner_bin`, in the path of a `{{checksum}}`, or in a script that also asks for it with `{{getenv}}`; one that only a
@@ -413,9 +414,9 @@ place, by the rules above: in `JAVA_HOME`, and first on `PATH` when one was chos
   much, the one saved first) until the rest fits, and one line in the log names those left out. A larger environment keeps node from starting on
   macOS, and even this one leaves a node script there less room for functions that call themselves: about 5,700 calls deep
   where an empty environment allows 7,800.
-- What the store holds is read a little differently than in a bash step: a value that ends in one `=` arrives whole, where
-  bash drops that `=`; a value of `null` arrives empty; a broken entry is passed over alone. A key that is no name of a
-  variable is left out, and so are the names bash keeps for itself (`UID`, `PPID`, `SHELLOPTS` and the like).
+- What the store holds is read a little differently than in a bash step: a value of `null` arrives empty; a broken entry
+  is passed over alone. A key that is no name of a variable is left out, and so are the names bash keeps for itself
+  (`UID`, `PPID`, `SHELLOPTS` and the like).
 - When `ci` is started with a `JAVA_HOME`, a run whose only scripts are python, ruby or node now asks the login profile for
   its `JAVA_HOME` once, before the first step, as a run with a bash script does. The profile's variables do not reach these
   scripts. The lines that work out the Java have 20 seconds; after that the script runs without the chosen Java, and one
