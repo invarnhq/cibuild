@@ -246,7 +246,9 @@ Still reported: a name read by any other step, by a python, ruby or node script,
 `runner_bin`, in the path of a `{{checksum}}`, or in a script that also asks for it with `{{getenv}}`; one that only a
 later step or the step itself saves; and one whose key is made while the script runs (`--key "$X"`), stands in text the
 script hands to another shell (`bash -c "…"`), or is written `--key=NAME`, which `envman` does not accept. `$NAME` in
-single quotes stays the text `$NAME`, as in any script.
+single quotes stays the text `$NAME`, as in any script. A python, ruby or node script has the saved value in its
+environment (below), but `$NAME` in its text is not a read of it: read `os.environ["NAME"]`, `ENV["NAME"]` or
+`process.env.NAME`, which is not checked before a build.
 
 A value a script saves is the pipeline's own doing: it is not checked where a later script runs it as code
 (`eval "echo $NAME"`, `sh -c "… $NAME"` and the like), just as with `${NAME:-}`. So do not save text of the repository,
@@ -393,9 +395,32 @@ differs from the Gradle steps in these points:
 - When the login profile makes `JAVA_HOME` read-only, the script runs with the profile's, and one line says so when
   another was chosen. When it makes `PATH` read-only, only `JAVA_HOME` is the chosen one, and one line says so.
 
-This does not cover a `script` step that runs python, ruby or node, nor the other steps that run Gradle. Those have the
-`JAVA_HOME` of a `set-java-version` step before them, except a python, ruby or node script, which has none of an earlier
-step's variables.
+This does not cover the other steps that run Gradle. Those have the `JAVA_HOME` of a `set-java-version` step before them.
+
+**A `script` step that runs python, ruby or node** has every value an earlier step saved with `envman add` in its
+environment, over what `ci` was started with, the later save winning. It also has the Java a bash `script` step has at that
+place, by the rules above: in `JAVA_HOME`, and first on `PATH` when one was chosen. It differs in these points:
+
+- It gets nothing of the login shell. The last of the four sources is left out: with no `JAVA_HOME` from the first three,
+  it has none. A login profile an earlier step changed is not seen either.
+- No shell runs it, and a saved value is put into its environment as it is: quotes, `$(…)`, backticks and line breaks
+  arrive as saved. The script's text is handed over as written. `$JAVA_HOME` in that text is still the value known before
+  the build starts; read `JAVA_HOME` from the environment instead.
+- The interpreter is the one on the `PATH` `ci` was started with, also when an earlier step saved another `PATH`. What the
+  script starts is looked up on the saved one.
+- The whole environment, with what `ci` was started with, may take 256 KiB for saved values to be added to it; one value
+  may take 128 KiB on Linux. When they do not all fit, the one that adds the most is left out first (of two that add as
+  much, the one saved first) until the rest fits, and one line in the log names those left out. A larger environment keeps node from starting on
+  macOS, and even this one leaves a node script there less room for functions that call themselves: about 5,700 calls deep
+  where an empty environment allows 7,800.
+- What the store holds is read a little differently than in a bash step: a value that ends in one `=` arrives whole, where
+  bash drops that `=`; a value of `null` arrives empty; a broken entry is passed over alone. A key that is no name of a
+  variable is left out, and so are the names bash keeps for itself (`UID`, `PPID`, `SHELLOPTS` and the like).
+- When `ci` is started with a `JAVA_HOME`, a run whose only scripts are python, ruby or node now asks the login profile for
+  its `JAVA_HOME` once, before the first step, as a run with a bash script does. The profile's variables do not reach these
+  scripts. The lines that work out the Java have 20 seconds; after that the script runs without the chosen Java, and one
+  line says so.
+- With nothing saved and no `JAVA_HOME` declared or given, its environment is the one `ci` was started in, as before.
 
 **The credentials a step requires.** The steps below read a credential from the environment when they run. When the
 environment has none, they get the one given in the pipeline file's `envs` or stored as a secret (for the project, for
@@ -931,7 +956,7 @@ Each heading gives a step's current version. A step has one implementation: nami
 
 > Executes an arbitrary script using the specified runner. Supports bash, python, ruby, node, or any interpreter available on the system.
 
-**Agent Notes:** Execute arbitrary bash/python/ruby/node scripts. Use for custom build logic not covered by other steps. Set runner_bin to python/ruby/node for non-bash scripts. A bash script that installs a provisioning profile under $HOME/Library installs it where xcodebuild reads it, even when $HOME is a scratch folder ($CIBUILD_USER_HOME names the real home). A bash script has the Java the Gradle steps run on, in JAVA_HOME and on PATH: the one of an earlier set-java-version step, else of the pipeline file's envs, else the one ci was started with, else the login shell's.
+**Agent Notes:** Execute arbitrary bash/python/ruby/node scripts. Use for custom build logic not covered by other steps. Set runner_bin to python/ruby/node for non-bash scripts. A bash script that installs a provisioning profile under $HOME/Library installs it where xcodebuild reads it, even when $HOME is a scratch folder ($CIBUILD_USER_HOME names the real home). A bash script has the Java the Gradle steps run on, in JAVA_HOME and on PATH: the one of an earlier set-java-version step, else of the pipeline file's envs, else the one ci was started with, else the login shell's. A python, ruby or node script has every value earlier steps saved with envman add in its environment (os.environ, ENV, process.env), and the same Java, but nothing of the login shell; it cannot save values itself with envman.
 
 **Inputs:**
 | Name | Required | Default | Description |
