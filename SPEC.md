@@ -237,17 +237,18 @@ itself: write those without braces (`$1`, `$name`). A name in capitals the scrip
 
 **Saved by an earlier script:** a name a bash `script` step saves with `envman add --key NAME` is not reported in the
 bash `script` steps after it in the workflow: `$NAME` stays as written there, and the shell reads it when the step runs.
-The name must be written out in the script: `--key NAME` or `-k NAME`, in quotes or not, with `--value`, `--valuefile` or
-a value piped in, also in an `if`, a loop, a function or a subshell. It counts too when the saving step is skippable or
+The name must be written out in the script: `--key NAME`, `--key=NAME` or `-k NAME`, in quotes or not, with `--value`,
+`--valuefile` or a value piped in, also in an `if`, a loop, a function or a subshell. It counts too when the saving step is skippable or
 conditional. When that step saved nothing, `$NAME` is empty, and a script under `set -u` fails there with "unbound
 variable": write `${NAME:-}` to allow for it. The name `CIBUILD_SAVED_RECORD` is reserved: bash steps use it to load the
-saved values, and a variable of that name, saved or from the environment, does not reach them.
+saved values, and a variable of that name, saved or from the environment, does not reach them. Names that start with
+`CIBUILD_ENVMAN_` are reserved too: `envman` uses them for its own variables while it runs, so a script must not make one
+read-only or export it.
 
 Still reported: a name read by any other step, by a python, ruby or node script, in the script's `working_dir` or
 `runner_bin`, in the path of a `{{checksum}}`, or in a script that also asks for it with `{{getenv}}`; one that only a
-later step or the step itself saves; and one whose key is made while the script runs (`--key "$X"`), stands in text the
-script hands to another shell (`bash -c "…"`), or is written `--key=NAME`, which `envman` does not accept. `$NAME` in
-single quotes stays the text `$NAME`, as in any script. A python, ruby or node script has the saved value in its
+later step or the step itself saves; and one whose key is made while the script runs (`--key "$X"`), or stands in text
+the script hands to another shell (`bash -c "…"`). `$NAME` in single quotes stays the text `$NAME`, as in any script. A python, ruby or node script has the saved value in its
 environment (below), but `$NAME` in its text is not a read of it: read `os.environ["NAME"]`, `ENV["NAME"]` or
 `process.env.NAME`, which is not checked before a build.
 
@@ -257,6 +258,36 @@ such as a branch's name, and run it that way. The guard on cibuild's own reposit
 the like), named directly in a script, is as before. Any other name an earlier script saves is not checked there,
 wherever its value comes from: also when that `envman add` never ran and the value is from the environment `ci` was
 started with.
+
+**Saving a value:** `envman add --key NAME` takes the value from `--value VALUE`, from the file `--valuefile FILE` names,
+or from standard input. `--key=NAME`, `--value=VALUE` and `--valuefile=FILE` are the same options; everything after the
+first `=` is the value, so `--value=a=b` saves `a=b`. When the value is not saved, `envman add` returns 1, also without
+`set -e`, and says so in one line on standard error, with the name and never the value: a file that cannot be read, a
+store that cannot be written, or a step whose exported variables leave no room to start node. An empty value
+with `--skip-if-empty` is passed over, which is no failure.
+
+A value may be of any length. What cannot be of any length is the environment a program starts with, so a later step has
+a long value in this way:
+
+- In a bash step `$NAME` always has the whole value. It is also exported, for the programs the step starts, as long as
+  they can still start: the whole environment may take 832 KiB on macOS and 2016 KiB on Linux, and on Linux one variable
+  128 KiB, with its name. macOS itself allows 1 MiB, but the longer the environment, the less room node has to work: with
+  node 24 some npm commands fail from about 876 KiB on, and every node program from about 935 KiB on. What is over the limit stays in the step's own shell:
+  first each variable Linux would refuse, then the longest until the rest fits. One line in the log names each. To give such a value to a program, write it to a file
+  or pipe it in: `printf '%s' "$NAME" | program`.
+- A python, ruby or node script has no shell of its own, so a value over its limits (below) is left out, and one line
+  names it.
+- A bash step on macOS reads about 1 MB of saved values a second, every time a step starts. Save the path of a very
+  large file rather than its text.
+
+Known limits of saved values:
+
+- A value saved under a name bash keeps read-only, such as `UID`, makes every later bash step fail.
+- Line breaks at the end of a value given with `--valuefile` or on standard input are removed.
+- A byte that is not valid UTF-8 is saved as the replacement character (U+FFFD).
+- `--value ''` while something waits on standard input saves what waits there, not the empty value.
+- In text settings that are neither UTF-8 nor one byte for each character (eucJP, eucKR, GBK, GB18030), some saved values
+  load wrong in a bash step.
 
 **Left to the shell:** everything else that starts with `$` stays as written and is never reported, whether or not the
 variable has a value: `${VAR:-default}`, `${VAR:=default}`, `${VAR:+other}`, `${VAR:?message}`, `${VAR#prefix}`,
@@ -281,8 +312,14 @@ The first of these that sets one is used:
 
 1. an earlier step (`set-java-version`, or a script with `envman add`);
 2. the file's `envs` (the workflow's before the app's);
-3. the `JAVA_HOME` `ci` itself was started with, for example one the service that starts the build gives it;
+3. the `JAVA_HOME` `ci` itself was started with, for example one the service that starts the build gives it, else the
+   stored one;
 4. the `JAVA_HOME` of the step's login shell. When there is none, Gradle runs the `java` on `PATH`.
+
+A stored `JAVA_HOME` (in `.cibuild-secrets.json`, uploaded with `ci secrets upload`, or `CIBUILD_JAVA_HOME`; the
+workflow's own before the one for all) counts only when `ci` is started with none. `ci run` then goes on as if it had
+been started with the stored one, and what is said below of the one `ci` was started with holds for it in every step. The
+lines in the log about it then call it the `JAVA_HOME` stored as a secret.
 
 When the folder of 2 or 3 does not exist, or is no Java home (it has no `bin/java`: a Mac's `x.jdk` without
 `/Contents/Home`, a path that ends in `/bin`), the same version of Java is looked for in these places, and the first that
@@ -342,7 +379,8 @@ differs from the Gradle steps in these points:
     different Javas after a `set-java-version` step, or after it sourced its own, and fail where it passed before: a loop
     over `"$JAVA_HOME"/bin/*` with `${t/"$JAVA_HOME"\/bin/dest}`, for example. The other expansions
     (`${PATH#$JAVA_HOME/bin:}`, `${JDK:-$JAVA_HOME}`) are read;
-  - for a `JAVA_HOME` that is a shell expression, is stored as a secret, is written for bash to take apart, has no value,
+  - for a `JAVA_HOME` that is a shell expression, is stored while `ci` was started with one (the text has the stored
+    one, `JAVA_HOME` in the environment the one `ci` was started with), is written for bash to take apart, has no value,
     or has a part from outside the file that is not safe or is only known when the step runs (all below). So with
     `JAVA_HOME: $JDKS/21`, where `JDKS` has no value in the file, `$JAVA_HOME` in a script after a `set-java-version`
     step is still `$JDKS/21`, while `JAVA_HOME` in its environment and `java` on `PATH` are the chosen Java.
